@@ -300,6 +300,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
 
     private readonly ElementConversionPrelude $elementPrelude;
     private readonly InertScaffoldingSuppressor $inertScaffolding;
+    private ?Diagnostics\ScriptHookEvidence $scriptHooks = null;
+    private ?Elements\ScriptHookSlotConverter $scriptHookSlots = null;
     /** Element conversion steps, in dispatch order. */
     private readonly OrderedElementConverterRegistry $elementConverters;
 
@@ -338,7 +340,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
 
     private const INLINE_LAYOUT_CARRIER_CLASS = AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS;
 
-    public const EMPTY_VISUAL_GROUP_CLASS = 'blocks-engine-empty-visual-group';
+    public const EMPTY_VISUAL_GROUP_CLASS = EngineMarker::EMPTY_VISUAL_GROUP_CLASS;
     /**
      * Marks a core/paragraph lowered from a margin-styled text-only div. The
      * source div has no user-agent block margins, but the emitted <p> would
@@ -365,11 +367,6 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     )
     {
         $this->sourceElementClassifier = new SourceElementClassifier();
-        $listStructure = new ListStructure(
-            $this->sourceElementClassifier,
-            fn (): HtmlTransformerSession => $this->session,
-            $this->authorDeclaredValuesAtAnyViewport(...)
-        );
         $commercePattern = $this->createCommercePattern();
         $this->sourceElementDescription = new SourceElementDescription($this->sourceElementClassifier, $commercePattern);
         $this->session = new HtmlTransformerSession($this->runtime, $this->sourceElementDescription);
@@ -498,6 +495,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->renderNeutral,
             $styledClassBoundaries,
             $this->generatedComponents
+        );
+        $listStructure = new ListStructure(
+            $this->sourceElementClassifier,
+            fn (): HtmlTransformerSession => $this->session,
+            $this->authorDeclaredValuesAtAnyViewport(...),
+            fn (DOMElement $element): bool => $this->emptyElementFootprint->hasEmptyVisualBlockDisplay($element, includeInline: false)
+                && $this->emptyVisualRetention->shouldPreserveEmptyVisualElement($element)
         );
         $this->inertScaffolding = new InertScaffoldingSuppressor(
             $this->styleResolver,
@@ -1388,7 +1392,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Site evidence names source boxes: find them before lowering edits the document.
         $sourceBody = $document->getElementsByTagName('body')->item(0);
         if ($sourceBody instanceof DOMElement) $this->wrapperCoalescer->keepSharedPageFrame(Support\SharedPageFrame::elements($sourceBody, ArrayField::array($options, 'shared_page_frame')));
-        $scriptHooks = $sourceBody instanceof DOMElement && is_string($options['script_hooks'] ?? null)
+        $scriptHooks = $this->scriptHooks = $sourceBody instanceof DOMElement && is_string($options['script_hooks'] ?? null)
             ? new Diagnostics\ScriptHookEvidence($sourceBody, $options['script_hooks'])
             : null;
         $hookAnchors = array();
@@ -1905,6 +1909,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
+            // A bare text run in a flow container is already a synthetic
+            // paragraph. Keep its adjacent script-owned value in that line.
+            if (null !== $lineIndex && 'strong' === strtolower($child->tagName)
+                && null !== $this->scriptHookInlineSlot($child) && '' === trim($child->textContent) && 0 === $child->childElementCount) {
+                $content = BlockFactory::paragraphContent($blocks[$lineIndex]);
+                if (null !== $content) {
+                    $attrs = $blocks[$lineIndex]['attrs'];
+                    $attrs['content'] = $content . $this->richTextMaterializer->content($child, includeElement: true);
+                    $blocks[$lineIndex] = $this->blockFactory->rebuild($blocks[$lineIndex], $attrs);
+                    continue;
+                }
+            }
             $converted[] = array( $child, count($blocks) );
             if ( 'br' === strtolower($child->tagName) && null !== $lineIndex && $this->styleResolver->breakEndsInlineLine($child) ) {
                 $blocks[$lineIndex] = Elements\StandaloneBreakLowering::endLine($blocks[$lineIndex]);
@@ -2367,6 +2383,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
 
         $outcome = $this->elementConverters->convert($element, $tagName, $fallbacks, $captureUnsupported);
+        if (null !== $this->scriptHooks && in_array($tagName, array('label', 'input', 'select', 'textarea'), true)) {
+            $field = $this->scriptHookSlots()->field($element, $this->scriptHooks, $outcome->block);
+            if (null !== $field) return $field;
+        }
+        if (null === $outcome->block && $this->scriptHooks?->retains($element)) {
+            $slot = $this->scriptHookSlots()->emptySlot($element, $tagName);
+            if (null !== $slot) return $slot;
+        }
         if ( $outcome->handled ) {
             $block = $outcome->block;
             // A folded flow wrapper can return its child's Group directly,
@@ -2390,6 +2414,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
 
         return null;
+    }
+
+    private function scriptHookSlots(): Elements\ScriptHookSlotConverter
+    {
+        return $this->scriptHookSlots ??= new Elements\ScriptHookSlotConverter(
+            $this, $this->styleResolver, $this->authorLayoutOwnership, $this->imageLowering,
+            $this->authoredFormControlBlockConverter, $this->inertScaffolding
+        );
     }
 
     /**
@@ -2498,6 +2530,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         if ( 'core/cover' === $name && $sourceElement instanceof DOMElement && in_array(CoverPattern::CONSUMED_BACKGROUND_CLASS, preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), true) ) {
             $this->session->authorSelectorProjectionState()->markConsumedCoverBackground($sourceElement->getNodePath() ?? '');
+        }
+        // Keep native save markup valid; the existing render filter restores
+        // live-region semantics that core's block supports cannot serialize.
+        if ($sourceElement instanceof DOMElement && $this->scriptHooks?->retains($sourceElement)
+            && 0 === $sourceElement->childElementCount && '' === trim($sourceElement->textContent)
+            && Diagnostics\ScriptHookEvidence::isLiveRegion($sourceElement)
+            && in_array($name, array('core/group', 'core/paragraph', 'core/heading', 'core/list'), true)) {
+            foreach (array('aria-live', 'role', 'aria-atomic') as $attribute) {
+                if ($sourceElement->hasAttribute($attribute)) {
+                    $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][$attribute] = $sourceElement->getAttribute($attribute);
+                }
+            }
         }
         // Control boxes transport source attributes through runtime metadata.
         // Forms must also keep their core/group identity for provider substitution;
@@ -2764,12 +2808,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     /** Read lazily: closures built before the retention policy call it. */
     public function retainsEmptyRichTextInline(DOMElement $element): bool
     {
-        return $this->emptyVisualRetention->retainsEmptyRichTextInline($element);
+        return null !== $this->scriptHookInlineSlot($element)
+            || $this->emptyVisualRetention->retainsEmptyRichTextInline($element);
     }
 
     public function isEmptyInlineFragmentTarget(DOMElement $element, bool $movesToBlock = false): bool
     {
         return $this->emptyVisualRetention->isEmptyInlineFragmentTarget($element, $movesToBlock);
+    }
+
+    public function scriptHookInlineSlot(DOMElement $element): ?int
+    {
+        return $this->scriptHooks?->inlineSlot($element);
     }
 
     public function richTextMarker(DOMElement $element): string

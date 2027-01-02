@@ -384,8 +384,12 @@ final class RichTextMaterializer implements RichTextMaterialization
                 continue;
             }
 
-            $lifted = null !== $liftedTarget && $sourceInline->isSameNode($liftedTarget);
-            $held = ! $lifted && $holdsTargets && $this->inlinePolicy->isEmptyInlineFragmentTarget($sourceInline) && $this->isLinkedFragmentTarget($sourceInline);
+            $slot = $this->inlinePolicy->scriptHookInlineSlot($sourceInline);
+            if (null !== $slot) {
+                $targetInline->setAttribute(EngineMarker::SCRIPT_HOOK_INLINE, (string) $slot);
+            }
+            $lifted = null === $slot && null !== $liftedTarget && $sourceInline->isSameNode($liftedTarget);
+            $held = null === $slot && ! $lifted && $holdsTargets && $this->inlinePolicy->isEmptyInlineFragmentTarget($sourceInline) && $this->isLinkedFragmentTarget($sourceInline);
             if ( $held ) {
                 $this->holdFragmentTarget($sourceInline, $targetInline);
             } elseif ( ! $lifted && self::isBareAnchor($sourceInline) ) {
@@ -477,7 +481,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             // A styled span becomes a mark. A rule written for `span` still
             // reaches that mark by this tag class, also for a value left to
             // the stylesheet because a width changes it.
-            $canLowerSpan = '' === $marker && 'span' === strtolower($targetInline->tagName) && $this->becomesMark($targetInline);
+            $canLowerSpan = null === $slot && '' === $marker && 'span' === strtolower($targetInline->tagName) && $this->becomesMark($targetInline);
             if ( $canLowerSpan && array() !== array_diff_key(
                 $this->styleResolver->conditionalStyle()->conditionalAuthorDeclaredPropertyValues($sourceInline, array( 'color', 'background', 'background-color', 'font', 'font-weight' )),
                 $projected

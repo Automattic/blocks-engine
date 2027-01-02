@@ -199,6 +199,38 @@ final class RuntimeScriptEvidenceAnalyzer
         return $script;
     }
 
+    /**
+     * Literal DOM lookups, with the receiver's literal lookup when known.
+     * Unlike the diagnostic vocabulary, these can justify keeping a source node.
+     * @return list<array{string, string}>
+     */
+    public function hookLookups(string $script): array
+    {
+        $script = $this->withSelectorHelpersInlined(substr($script, 0, self::MAX_SCRIPT_BYTES));
+        // Skip comments and strings that merely contain a spelling of a lookup.
+        $lookup = <<<'REGEX'
+~(?:/\*.*?\*/|//[^\r\n]*|(["'`])(?:\\.|(?!\1).)*\1)(*SKIP)(*F)|(?<![\w$])(?:(?<receiver>[\w$]+)\s*\.\s*)?\b(?<method>querySelector(?:All)?|getElementById|getElementsByClassName|getElementsByTagName)\s*\(\s*(?<quote>["'`])(?<selector>(?:(?!\k<quote>)[^\\\r\n]){1,240})\k<quote>\s*\)~s
+REGEX;
+        preg_match_all($lookup, $script, $calls, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        $roots = $result = array();
+        foreach ($calls as $call) {
+            $selector = trim($call['selector'][0]);
+            if (str_contains($selector, '${')) continue;
+            $selector = match ($call['method'][0]) {
+                'getElementById' => '#' . $selector,
+                'getElementsByClassName' => '.' . implode('.', preg_split('/\s+/', $selector) ?: array()),
+                default => $selector,
+            };
+            [$text, $offset] = $call[0];
+            $prefix = substr($script, max(0, $offset - 160), min(160, $offset));
+            $receiver = $call['receiver'][0];
+            $root = $roots[$receiver] ?? '';
+            if (preg_match('/([\w$]+)\s*=\s*$/D', $prefix, $assignment)) $roots[$assignment[1]] = $selector;
+            $result[] = array($selector, $root);
+        }
+        return $result;
+    }
+
     /** @return array{names:array<string,true>,tags:array<string,true>,dataset:array<string,true>} */
     public function hookVocabulary(string $script): array
     {

@@ -234,14 +234,14 @@ final class AuthoredFormControlBlockConverter
      *                            the data-* hooks and the id the script finds it by.
      * @return array<string, mixed>|null
      */
-    public function select(DOMElement $select, bool $forceNative = false, ?DOMElement $labelElement = null, bool $runtimeTarget = false): ?array
+    public function select(DOMElement $select, bool $forceNative = false, ?DOMElement $labelElement = null, bool $runtimeTarget = false, bool $allowEmpty = false): ?array
     {
         $state = NativeControlState::attributes($select);
         $forceNative = $forceNative || $runtimeTarget || null !== $state;
         $label = $this->metadataBuilder->readableLabel($select);
         $this->session->transformationEvidenceState()->recordFormControlEcho($label);
         $options = $this->metadataBuilder->options($select);
-        if ( array() === $options && null === $state ) {
+        if ( array() === $options && null === $state && !$allowEmpty ) {
             return null;
         }
 
@@ -557,7 +557,7 @@ final class AuthoredFormControlBlockConverter
      *
      * @return array<string, mixed>|null
      */
-    public function textarea(DOMElement $textarea, ?DOMElement $label = null, bool $forceNative = false): ?array
+    public function textarea(DOMElement $textarea, ?DOMElement $label = null, bool $forceNative = false, bool $preserveDataAttributes = false): ?array
     {
         $state = NativeControlState::attributes($textarea);
         $forceNative = $forceNative || null !== $state;
@@ -569,7 +569,7 @@ final class AuthoredFormControlBlockConverter
             'id' => SourceDom::attr($textarea, 'id'),
             'name' => SourceDom::attr($textarea, 'name'),
             'form' => SourceDom::attr($textarea, 'form'),
-            'dataAttributes' => null !== $state ? $this->dataAttributes($textarea) : array(),
+            'dataAttributes' => $preserveDataAttributes || null !== $state ? $this->dataAttributes($textarea) : array(),
             // libxml keeps the newline that the HTML parser drops right after
             // `<textarea>`; the model holds the browser's default value.
             'value' => preg_replace('/^(?:\r\n?|\n)/', '', $textarea->textContent ?? '', 1),

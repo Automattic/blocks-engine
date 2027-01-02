@@ -35,6 +35,14 @@ final class ThemeBootstrap
 
     public const EDITOR_POST_TITLE_INTERACTION_CSS = ':root .editor-post-title{position:relative;z-index:100000;pointer-events:auto!important}';
 
+    // Like the published button, the editor's div must auto-size in its grid
+    // area, even if its only content is an absolutely positioned image.
+    public const EDITOR_GRID_BUTTON_CSS = ':where(.editor-styles-wrapper .' . EngineMarker::CSS_OWNED_GRID_CLASS . '>.' . EngineMarker::KEPT_BUTTON_CLASS . '){width:auto}';
+
+    // In a structural list item this is content in its own slot, not a
+    // click-through decorative layer. Leave the front-end guard alone.
+    public const EDITOR_LIST_VISUAL_BOX_CSS = ':root .editor-styles-wrapper li.wp-block-group>.' . EngineMarker::EMPTY_VISUAL_GROUP_CLASS . '[data-block],:root .editor-styles-wrapper li.wp-block-group>div:not([class])>.' . EngineMarker::EMPTY_VISUAL_GROUP_CLASS . '[data-block]{pointer-events:auto!important}';
+
     public const EDITOR_LINK_INTERACTION_CSS = ':root .editor-styles-wrapper a[href]{pointer-events:none!important}';
 
     /**
@@ -263,6 +271,8 @@ PHP;
             self::EDITOR_CORE_IMAGE_INTERACTION_CSS,
             self::EDITOR_POST_TITLE_INTERACTION_CSS,
             self::EDITOR_LINK_INTERACTION_CSS,
+            self::EDITOR_GRID_BUTTON_CSS,
+            self::EDITOR_LIST_VISUAL_BOX_CSS,
             self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS,
             self::EDITOR_FRAME_CONTENT_CSS,
             self::FRONTEND_SHELL_TRANSPORT_CSS,
@@ -513,6 +523,7 @@ PHP;
         self::serve($lines, $served, $units, 'document_attributes');
         if (self::markupContains($documents, 'blocksEngineListingExcerpt')) $lines[] = ListingExcerptProjection::bootstrap();
         if (self::markupContains($documents, 'blocksEngineOptionalListingField') || self::markupContains($documents, 'blocksEngineCapturedListingImage')) $lines[] = ListingFieldProjection::optionalBootstrap();
+        if (self::markupContains($documents, 'blocksEngineListingImageSelection')) $lines[] = ListingFieldProjection::NATIVE_IMAGE_SELECTION_RENDERER;
         if (self::markupContains($documents, 'blocksEngineWithoutPicture')) $lines[] = ListingFieldProjection::withoutPictureBootstrap();
         $fields = ListingFieldProjection::bootstrap($pages);
         if ('' !== $fields) $lines[] = $fields;
@@ -1251,6 +1262,8 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         self::serve($lines, $served, $units, 'block_whitespace');
         $hasListingQuery = self::markupContains(array_merge($pages, $templates, $parts), WordPressSitePlan::LISTING_QUERY_CLASS);
         $editorCss = self::EDITOR_CORE_IMAGE_INTERACTION_CSS . self::EDITOR_POST_TITLE_INTERACTION_CSS . self::EDITOR_LINK_INTERACTION_CSS . self::EDITOR_TRANSITION_CSS;
+        if (self::markupContains($documents, EngineMarker::KEPT_BUTTON_CLASS) && self::markupContains($documents, EngineMarker::CSS_OWNED_GRID_CLASS)) $editorCss .= self::EDITOR_GRID_BUTTON_CSS;
+        if (self::markupContains($documents, EngineMarker::LIST_VISUAL_BOX_METADATA)) $editorCss .= self::EDITOR_LIST_VISUAL_BOX_CSS;
         if (array() !== $parts) $editorCss .= self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS;
         if (ThemeTemplates::frameContent($templates)) $editorCss .= self::EDITOR_FRAME_CONTENT_CSS;
         if (self::markupContains($documents, RenderMetadataVocabulary::COMMENT_LAUNCHER_CLASS)) $editorCss .= CommentAreaRuntime::EDITOR_CSS;

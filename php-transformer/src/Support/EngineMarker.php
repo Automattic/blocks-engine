@@ -35,6 +35,9 @@ use DOMElement;
  */
 final class EngineMarker
 {
+    /** Transient inline identity, consumed by script-hook projection. */
+    public const SCRIPT_HOOK_INLINE = 'data-blocks-engine-script-hook-inline';
+
     /** Internal, collision-allocated specificity tokens; punctuation determines weight. */
     public const SPECIFICITY_PREFIXES = array(
         'specificity' => 'be-t-',
@@ -48,6 +51,14 @@ final class EngineMarker
      * still deliver it.
      */
     public const ENGINE_OWNED_STYLESHEET_ROLE = 'engine-owned';
+
+    /** Fixed classes shared by converted block markup and editor styles. */
+    public const CSS_OWNED_GRID_CLASS = 'blocks-engine-css-owned-grid';
+    public const KEPT_BUTTON_CLASS = 'blocks-engine-kept-button';
+    public const EMPTY_VISUAL_GROUP_CLASS = 'blocks-engine-empty-visual-group';
+
+    /** Block metadata marking a visual box as editable content in a structured list. */
+    public const LIST_VISUAL_BOX_METADATA = 'blocksEngineListVisualBox';
 
     /** Compact output alias for CaptureEvidence::DEVICE_DOCUMENT. */
     public const DEVICE_SCOPE_ATTRIBUTE = 'data-be-d';

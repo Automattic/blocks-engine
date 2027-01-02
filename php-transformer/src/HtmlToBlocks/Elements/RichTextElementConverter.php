@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 use DOMElement;
 
@@ -159,6 +160,7 @@ final class RichTextElementConverter implements ElementConverter
         }
 
         if ( ! $hasStructuralHtml && ! $this->runtime->hasVisibleText($content)
+            && ! str_contains($content, EngineMarker::SCRIPT_HOOK_INLINE . '=')
             && ! SourceDom::carriesOnlyRichTextInlineImages($element)
             && ! $this->richTextMaterializer->containsNativeSvgImageObject($content) ) {
             return $this->emptySourceTextBlock($element, 'core/heading', $target, array('level' => $level));
@@ -179,7 +181,7 @@ final class RichTextElementConverter implements ElementConverter
     }
 
     /** Empty native text shares the existing footprint and source-identity path. */
-    private function emptySourceTextBlock(DOMElement $element, string $name, ?DOMElement $target, array $extra = array()): ?array
+    private function emptySourceTextBlock(DOMElement $element, string $name, ?DOMElement $target, array $extra = array(), string $content = ''): ?array
     {
         // Paragraphs retain their established source-box contract (#2802).
         // Headings previously dropped unconditionally; retain only proven boxes.
@@ -189,7 +191,7 @@ final class RichTextElementConverter implements ElementConverter
         }
         $attributes = $this->textBlockAttributes($element, $target);
         $attributes['className'] = SourceDom::mergeClassNames((string) ($attributes['className'] ?? ''), self::EMPTY_SOURCE_PARAGRAPH_CLASS);
-        return $this->createBlock->createBlock($name, array_merge($attributes, $extra, array('content' => '')), array(), $element);
+        return $this->createBlock->createBlock($name, array_merge($attributes, $extra, array('content' => $content)), array(), $element);
     }
 
     /**
@@ -580,6 +582,9 @@ final class RichTextElementConverter implements ElementConverter
         }
 
         $hiddenBlank = self::holdsOnlyHiddenBlanks($element);
+        if (!$this->runtime->hasVisibleText($content) && str_contains($content, EngineMarker::SCRIPT_HOOK_INLINE . '=')) {
+            return $this->emptySourceTextBlock($element, 'core/paragraph', $target, content: $content);
+        }
         if ( ( $hiddenBlank || ! $this->runtime->hasVisibleText($content) )
             && ! $this->context->hasMeaningfulTextlessInline($element)
             && ! SourceDom::carriesOnlyRichTextInlineImages($element)

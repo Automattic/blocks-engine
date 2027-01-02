@@ -33,6 +33,9 @@ $rows = array(
     'header wrapper pair on every route' => array($pair('div', '', 'header'), true, '', '', 'div'),
     'stylesheet selects the attribute' => array($pair('header', 'data-state="open"'), false, '.bar[data-state="open"]{color:red}', '', null),
     'stylesheet selects another value' => array($pair('header', 'data-state="open"'), false, '.bar[data-state="shut"]{color:red}', '', 'header'),
+    'generated content of another value' => array($pair('header', 'data-state="open"'), false, '.bar:not(.quiet) [data-state=shut] .link:before{content:""}[data-state="shut"]::after{content:""}', '', 'header'),
+    'content reads custom properties of the wrapper' => array(str_replace('style="padding-top:3px"', 'style="--padding: undefinedpx;--content-size: 940px;padding-top:3px"', $pair('header')), false, '.bar>p{max-width:var(--content-size)}', '', 'header'),
+    'generated content selects the attribute' => array($pair('header', 'data-state="open"'), false, '.bar[data-state="open"]::before{content:"o"}', '', null),
     'focus style excludes the header' => array($pair('header'), false, 'body :not(.quiet):not([tabindex="-1"]):focus{outline:2px solid}body :is(button,header):not(:where(.bar) > :where(.link)):not([tabindex="-1"]):focus-visible:not(:is(#phone,#other) *){outline:2px solid}', '', 'header'),
     'focus style selects the header' => array($pair('header'), false, '.bar[tabindex="-1"]:focus{outline:2px solid}', '', null),
     'focus style excludes another tabindex' => array($pair('header'), false, '.bar:not([tabindex="0"]):not([tabindex="-1"] *):focus-visible{outline:2px solid}', '', null),
@@ -72,6 +75,11 @@ foreach ($rows as $name => [$chrome, $everywhere, $authorCss, $script, $tag]) {
         $check(1 === preg_match('/class="(?=[^"]*\bwp-block-group\b)(?=[^"]*\bbar\b)[^"]*\b' . $class . '\b/', $opening), "#{$id} is not a {$tag} group with its own class and {$class}.");
         if (str_contains($authorCss, 'margin-top:1px')) $check(1 === preg_match('/\bblocks-engine-(?:source-div|attribute)-[a-f0-9]{12}-\d+/', $opening, $marker) && str_contains($css, $marker[0]), "#{$id} lost the class its author rule selects by.");
         $check(1 === preg_match('/style="[^"]*padding-top:/', $opening), "#{$id} lost its inline style.");
+        // Custom properties have no block attribute: a rule on a class of the group states them.
+        if (str_contains($chrome, '--content-size')) {
+            $carrier = 1 === preg_match('/\bblocks-engine-device-variant-properties-[a-f0-9]{12}\b/', $opening, $carried) ? $carried[0] : 'none';
+            $check(1 === preg_match('/\.' . $carrier . ':not\((?:#be-i-0)+\)\{[^}]*--padding:\s*undefinedpx;[^}]*--content-size:\s*940px/', $css), "#{$id} lost the custom properties of its style attribute.");
+        }
         $check(1 === preg_match('/' . preg_quote($gate . $class, '/') . '[^{}]*\{\s*display\s*:\s*none/', $css), "no visibility rule reaches .{$class}.");
     }
     $check(!str_contains($css, '[class*="blocks-engine-'), 'generated CSS matches a class substring.');

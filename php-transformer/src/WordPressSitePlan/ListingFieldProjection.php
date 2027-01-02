@@ -232,6 +232,43 @@ PHP);
         return null;
     }
 
+    /** Keep the native featured-image box and link, changing only the captured post's rendition. */
+    public static function nativeImageSelection(string $source, string $fallback, string $key): ?string
+    {
+        foreach ((new BlockMarkupIndex($source))->ranges() as $range) {
+            $image = substr($source, $range['offset'], $range['length']);
+            if ('image' !== PostBlocks::sourceBlockName($image)) continue;
+            $selection = PostBlocks::sourceAttributes($image)['metadata']['blocksEngineImageSelection'] ?? array();
+            // A picture with its own sources needs its own markup. A plain
+            // responsive img can keep the featured block's existing box.
+            if (isset($selection['sources']) || empty($selection['src']) || empty($selection['srcset'])) return null;
+            $selection = array_intersect_key($selection, array('src' => true, 'srcset' => true, 'sizes' => true));
+            $markup = preg_replace_callback('/<!-- wp:post-featured-image \{.*?\} \/-->/s', static function (array $match) use ($key, $selection): string {
+                $attrs = PostBlocks::sourceAttributes($match[0]);
+                $attrs['metadata']['blocksEngineListingImageSelection'] = array('key' => $key) + $selection;
+                return '<!-- wp:post-featured-image ' . BlockAttributes::encode($attrs) . ' /-->';
+            }, $fallback, 1, $count);
+            return 1 === $count ? $markup : null;
+        }
+        return null;
+    }
+
+    public const NATIVE_IMAGE_SELECTION_RENDERER = <<<'PHP'
+add_filter( 'render_block_core/post-featured-image', static function ( string $html, array $block, WP_Block $instance ): string {
+    $selection = $block['attrs']['metadata']['blocksEngineListingImageSelection'] ?? null;
+    if ( ! is_string( $selection['key'] ?? null ) || ! is_string( $selection['src'] ?? null ) || ! is_string( $selection['srcset'] ?? null ) ) return $html;
+    $post_id = (int) ( $instance->context['postId'] ?? get_the_ID() );
+    if ( '1' !== get_post_meta( $post_id, $selection['key'], true ) ) return $html;
+    $tag = new WP_HTML_Tag_Processor( $html );
+    if ( ! $tag->next_tag( 'IMG' ) ) return $html;
+    $tag->set_attribute( 'src', $selection['src'] );
+    $tag->set_attribute( 'srcset', $selection['srcset'] );
+    if ( is_string( $selection['sizes'] ?? null ) && '' !== $selection['sizes'] ) $tag->set_attribute( 'sizes', $selection['sizes'] );
+    else $tag->remove_attribute( 'sizes' );
+    return $tag->get_updated_html();
+}, 10, 3 );
+PHP;
+
     private static function whenCaptured(string $markup, string $key, bool $captured): string
     {
         return preg_replace_callback('/^<!-- wp:(image|post-featured-image) (\{.*?\}) (\/?)-->/s', static function (array $match) use ($key, $captured): string {
