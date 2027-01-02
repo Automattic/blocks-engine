@@ -11,6 +11,7 @@ require dirname(__DIR__) . '/contract/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\BoxTreeWrapperEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StylesheetAnalysisComposer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
@@ -44,6 +45,30 @@ $assert($summary === SourceDom::fallbackSummary($outer, $markers) && 1 === Sourc
 $assert(hash('sha256', SourceDom::safeFallbackHtml($outer, $markers)) === $summary['digest'] && str_contains($summary['excerpt'], 'class="marked"') && ! str_contains($summary['excerpt'], 'onclick'), 'the summary describes the safe markup');
 $outer->firstElementChild->setAttribute('title', 'new');
 $assert($summary['digest'] !== SourceDom::fallbackSummary($outer, $markers)['digest'] && $summary['digest'] !== SourceDom::fallbackSummary($outer, array())['digest'], 'a change inside the element or other markers give a new summary');
+
+// A wrapper that folds away is told apart from the block's source by its start
+// tag: its own markup, which holds everything below it, is never summarized.
+$summarized = static function (int $wrappers): int {
+    $html = '<div class="inner" style="padding:2px"><p>One</p><p>Two</p></div>';
+    for ( $wrapper = 0; $wrapper < $wrappers; ++$wrapper ) {
+        $html = '<div class="w' . $wrapper . '">' . $html . '</div>';
+    }
+    SourceDom::$fallbackSummariesBuilt = 0;
+    (new HtmlTransformer())->transform('<html><body><style>.w0{color:red}</style><main><p>Intro</p>' . $html . '</main></body></html>');
+    return SourceDom::$fallbackSummariesBuilt;
+};
+$assert($summarized(1) === $summarized(8), 'folded wrappers are summarized: ' . $summarized(1) . ' summaries with one, ' . $summarized(8) . ' with eight');
+
+// Only a start tag that parsing and sanitizing keep as it is can tell two elements apart.
+$document = new DOMDocument();
+$document->loadHTML('<body><div id="a" class="x"><b>1</b></div><div id="a" class="x"><b>1</b></div><div id="b" class="x"><b>1</b></div><div id="a" class="x"><b>2</b></div><div id="&lt;" class="x"><b>1</b></div></body>', LIBXML_NOERROR);
+$divs = iterator_to_array($document->getElementsByTagName('div'), false);
+$digest = SourceDom::fallbackSummary($divs[0], array())['digest'];
+SourceDom::$fallbackSummariesBuilt = 0;
+$matches = array_map(static fn (DOMElement $div): bool => SourceDom::hasFallbackDigest($div, array(), $digest, $divs[0]), $divs);
+$assert(array( true, true, false, false, false ) === $matches && 3 === SourceDom::$fallbackSummariesBuilt, 'the other id alone is refused unread: ' . json_encode($matches) . ', ' . SourceDom::$fallbackSummariesBuilt . ' built');
+$divs[0]->setAttribute('id', 'b');
+$assert(! SourceDom::hasFallbackDigest($divs[0], array(), $digest, $divs[0]) && SourceDom::hasFallbackDigest($divs[1], array(), $digest, $divs[0]), 'a source changed since is compared by what was summarized');
 
 // A positioned wrapper gives its place to its child when nothing below loses
 // its containing block. An item positioned itself answers for all it holds.

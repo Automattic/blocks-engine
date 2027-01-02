@@ -1520,7 +1520,7 @@ final class SourceDom
         return self::safeFallbackHtmlString(self::outerHtml($element) . self::outsideImageMapsHtml($element));
     }
 
-    /** @var \WeakMap<DOMElement, array{0: string, 1: array{digest: string, bytes: int, excerpt: string}}>|null */
+    /** @var \WeakMap<DOMElement, array{0: string, 1: array{digest: string, bytes: int, excerpt: string}, 2: string|null}>|null The last array item is the {@see divNames()} the summary was built with. */
     private static ?\WeakMap $fallbackSummaries = null;
 
     /** Elements whose {@see safeFallbackHtml()} was built for {@see fallbackSummary()}, not counting remembered ones. */
@@ -1554,8 +1554,49 @@ final class SourceDom
             'bytes' => strlen($html),
             'excerpt' => strlen($excerpt) > 500 ? Utf8Text::prefix($excerpt, 500) . '...' : $excerpt,
         );
-        self::$fallbackSummaries[$element] = array( $source, $summary );
+        self::$fallbackSummaries[$element] = array( $source, $summary, self::divNames($element, $tagMarkers) );
         return $summary;
+    }
+
+    /**
+     * Whether the digest of the element's {@see fallbackSummary()} is this one.
+     *
+     * Where `$summarized` is the element the digest was taken of and both are
+     * divs with another id or class, their safe markup differs in its first
+     * tag, and the element's need not be built.
+     *
+     * @param array<string, string> $tagMarkers
+     */
+    public static function hasFallbackDigest(DOMElement $element, array $tagMarkers, string $digest, ?DOMElement $summarized): bool
+    {
+        $known = null === $summarized ? null : ( self::$fallbackSummaries[$summarized] ?? null );
+        if ( null !== $known && $digest === $known[1]['digest'] && null !== $known[2] ) {
+            $names = self::divNames($element, $tagMarkers);
+            if ( null !== $names && $names !== $known[2] ) {
+                return false;
+            }
+        }
+
+        return $digest === self::fallbackSummary($element, $tagMarkers)['digest'];
+    }
+
+    /**
+     * The id and class a div's {@see safeFallbackHtml()} starts with, or null
+     * where parsing or sanitizing that markup could write them differently:
+     * they hold more than plain characters, or its start tag holds a `<`.
+     *
+     * @param array<string, string> $tagMarkers
+     */
+    private static function divNames(DOMElement $element, array $tagMarkers): ?string
+    {
+        $div = 'div' === $element->tagName ? $element->cloneNode(false) : null;
+        if ( ! $div instanceof DOMElement ) {
+            return null;
+        }
+        self::materializeFallbackSourceTagMarker($div, $tagMarkers);
+        $names = self::attr($div, 'id') . "\n" . self::attr($div, 'class');
+
+        return 0 === preg_match('/["&<>]|[^\n -~]/', $names) && 2 === substr_count((string) $div->ownerDocument->saveHTML($div), '<') ? $names : null;
     }
 
     /**
