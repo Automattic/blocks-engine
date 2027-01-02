@@ -67,7 +67,7 @@ foreach ($clicks as $case => $nodes) {
     }
 }
 
-// 2. In the editor only, a scrim over a fill image moves into flow after it.
+// 2. In the editor only, a scrim over a fill image passes clicks through.
 $html = '<!doctype html><html><head><style>'
     . 'img{display:block;max-width:100%}.relative{position:relative}.absolute{position:absolute}.inset-0{inset:0}.h-full{height:100%}.w-full{width:100%}.aspect-video{aspect-ratio:16/9}.scrim{background:rgba(0,0,0,.4)}'
     . '</style></head><body><main><div class="relative aspect-video w-full">'
@@ -88,6 +88,5 @@ foreach (ThemeBootstrap::documentStylesheets($plan, 'index.html') as $row) {
     if ('frontend' !== $row['stylesheet_target']) $editor .= $content;
     if ('editor' !== $row['stylesheet_target']) $frontend .= $content;
 }
-$rule = ':root .editor-styles-wrapper figure.blocks-engine-covered-fill-image~.block-editor-block-list__block.blocks-engine-image-covering-layer{position:static!important;inset:auto!important}';
-$assert(str_contains($editor, $rule), 'The editor puts the layer after a covered image in flow, so a click on the image selects it.');
+$assert(1 === preg_match('/\.editor-styles-wrapper [^{}]*\.blocks-engine-image-covering-layer[^{}]*\{pointer-events:none\}/', $editor), 'The covering layer has a canvas-scoped click-through selector.');
 $assert(!str_contains($frontend, 'blocks-engine-covered-fill-image'), 'The front end keeps the captured layer over the image.');

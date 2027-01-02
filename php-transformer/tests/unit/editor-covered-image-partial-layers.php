@@ -4,14 +4,14 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\EditorCanvasStylesheets;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PlanWrites;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 
 // A photo card fills its box with an image, tints it with a full inset layer,
-// and floats a centered device frame and a corner badge over it. To keep the
-// image selectable, the editor moves the layer covering the image into flow
-// after it. The device frame and the badge cover only part of the image: they
-// must keep their positioned geometry in the editor canvas, as on the front
-// end, instead of falling below the image where the card's overflow clips them.
+// and positions a device frame and a corner badge over it. Only the tint is
+// marked as a full covering layer; hit testing must not reposition any of them.
 $assert = static function (bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
     echo "PASS: $message\n";
@@ -45,14 +45,25 @@ foreach (ThemeBootstrap::documentStylesheets($plan, 'index.html') as $row) {
     if ('frontend' !== $row['stylesheet_target']) $editor .= $content;
     if ('editor' !== $row['stylesheet_target']) $frontend .= $content;
 }
-// Every editor rule that moves a sibling of the covered image into flow must
-// select only the covering layer, never every later sibling block.
-preg_match_all('/([^{}]*figure\.blocks-engine-covered-fill-image[^{}]*)\{([^}]*)\}/', $editor, $rules, PREG_SET_ORDER);
-$assert(array() !== $rules, 'The editor stylesheet moves the covering layer after the covered image.');
-foreach ($rules as $rule) {
-    foreach (explode(',', $rule[1]) as $selector) {
-        $subject = (string) preg_replace('/^.*[~+>\s]/', '', trim($selector));
-        $assert(str_contains($subject, '.blocks-engine-image-covering-layer'), 'The in-flow rule selects only the covering layer: ' . trim($selector));
-    }
+preg_match_all('/([^{}]*\.blocks-engine-image-covering-layer[^{}]*)\{([^}]*)\}/', $editor, $rules, PREG_SET_ORDER);
+$assert(array() !== $rules, 'The editor stylesheet handles hit testing for the covering layer.');
+foreach ($rules as [, $selectors, $body]) {
+    $assert(in_array($body, array('pointer-events:none', 'pointer-events:auto'), true), 'The covering rule does not change layout.');
+    $assert(!str_contains($selectors, '~.device') && !str_contains($selectors, '~.badge'), 'Other positioned siblings are not targeted.');
 }
 $assert(!str_contains($frontend, 'blocks-engine-covered-fill-image'), 'The front end keeps every layer over the image.');
+
+// Below the extraction threshold a published support sheet retains its exact
+// bytes, but the canvas receives a replacement with no in-flow override.
+$target = 'assets/css/short-support.css';
+$shared = '.visual{position:relative}';
+$assets = EditorCanvasStylesheets::split(array(array(
+    'kind' => 'css', 'source' => 'engine-support', 'source_path' => $target,
+    'target_path' => $target, 'stylesheet_target' => 'both', 'token' => 'asset-short-support',
+    'content' => $shared . CoveringImageLayerCss::CLICK_THROUGH,
+)));
+$published = $shared . CoveringImageLayerCss::PUBLISHED_BYTES;
+$assert(1 === count($assets) && $published === $assets[0]['content'], 'A short canvas rule does not change the shared stylesheet bytes.');
+$delivery = EditorCanvasStylesheets::withContentCopies($assets, array(PlanWrites::inline('theme_asset', $target, $published, $target)), array());
+$assert($published === $delivery['writes'][0]['payload']['data'], 'The original write is byte-identical.');
+$assert(($shared . CoveringImageLayerCss::CLICK_THROUGH) === ($delivery['copies'][0]['content'] ?? null), 'The replacement editor sheet contains click-through, not the flow reset.');

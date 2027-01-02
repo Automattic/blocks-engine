@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InertCanvasLowe
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RowlessTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ElementConversionPrelude;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackEmitter;
@@ -339,21 +340,18 @@ final class EngineSupportCss
                 // authored flex/grid layout and percentage sizing intact.
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static}'
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block;height:100%}'
-                // A plain author `position` that is more specific still wins
-                // over that default, as it does on the front end. An
-                // `!important` one beats it whatever the specificity, so put
-                // only that figure in flow with an important reset (#8701).
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.' . SourceBlockAttributeProjector::IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static!important}'
-                // A full-bleed source layer can sit underneath a later content
-                // group. A figure box alone cannot be clicked through that group.
-                // Put its immediate host in editor flow so both native blocks
-                // remain selectable, without changing front-end layer geometry.
-                . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::LAYER_FILL_IMAGE_FIGURE_CLASS . '){position:static!important;inset:auto!important}'
+                // Such an image, or the layer it fills, can sit underneath later
+                // content. That content's boxes let clicks through to it where
+                // they hold nothing themselves.
+                . self::clickThroughToImage('>figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS)
                 // A linked image adds core's inline-block anchor between the
                 // figure and the image. Shrink-to-fit, it sizes from the image
                 // whose percentages size from it, so the fill collapses. Let
                 // the anchor fill the figure so the image resolves against it.
                 . ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.blocks-engine-linked-image-figure)>a{display:block;width:100%;height:100%}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::LAYER_FILL_IMAGE_FIGURE_CLASS) ) {
+            $parts[] = self::clickThroughToImage('>.wp-block-group>figure.' . SourceBlockAttributeProjector::LAYER_FILL_IMAGE_FIGURE_CLASS);
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::LINK_POSITIONED_IMAGE_FIGURE_CLASS) ) {
             // Gutenberg writes `display:inline` on the link it renders in the
@@ -362,11 +360,9 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS) ) {
             // The converse of a layer fill image: a later positioned layer
-            // paints over the whole fill image. Put that layer in editor flow
-            // after the image, so a click on the image reaches the image block.
-            // Other positioned siblings (a centered frame, a corner badge)
-            // cover only part of the image and keep their geometry.
-            $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS . '~.block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_COVERING_LAYER_CLASS . '{position:static!important;inset:auto!important}';
+            // paints over the whole fill image. It keeps its place and lets
+            // clicks through to the image where it holds nothing itself.
+            $parts[] = CoveringImageLayerCss::CLICK_THROUGH;
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS) ) {
             // Core positions every canvas block, so the blocks beside a float
@@ -380,9 +376,7 @@ final class EngineSupportCss
             // image; the text, buttons and images inside keep core's value, as
             // do a container with a background of its own (a panel hides the
             // image beneath it) and an empty container's block appender.
-            $layer = ':root .editor-styles-wrapper .block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_LAYER_CLASS;
-            $parts[] = $layer . ',' . $layer . ' .block-editor-block-list__block.block-editor-block-list__layout:not(.has-background,.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_PANEL_CLASS . '){pointer-events:none}'
-                . $layer . ' .block-list-appender{pointer-events:auto}';
+            $parts[] = self::clickThroughLayer(':root .editor-styles-wrapper .block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_LAYER_CLASS);
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FULL_WIDTH_CONTROL_LABEL_CLASS) ) {
             // The published control is the box itself. In the canvas its label
@@ -410,27 +404,20 @@ final class EngineSupportCss
                 . ':root .editor-styles-wrapper .wp-block-template-part:where(:has(>' . $wrapper . '):not(:has(>.block-editor-block-list__block:not(' . $wrapper . ')))){position:static}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS) ) {
-            // An image layered behind its parent's later content is covered by
-            // that content's blocks in the canvas. Give it its own place in
-            // editor flow, ahead of them, so a click reaches the image block.
-            $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS . '.wp-block-image{position:relative!important;inset:auto!important;z-index:auto!important;max-width:100%}';
+            // An image layered behind its parent's content is covered by that
+            // content's boxes in the canvas. They let clicks through to it
+            // where they hold nothing themselves.
+            $behind = 'figure.' . SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS;
+            $parts[] = self::clickThroughToImage('>' . $behind);
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS)) {
-            // In the canvas, give image-only backdrops their own space ahead
-            // of the foreground blocks that cover them on the published page.
+            // The blocks over an image-only backdrop let clicks through to its
+            // image where they hold nothing themselves.
             $backdrop = '.' . SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS;
-            $scope = ':root .editor-styles-wrapper ';
-            $figure = 'figure.wp-block-image';
-            // A backdrop box can be a size container (`container-type:size`),
-            // whose block size ignores its content: in flow it collapses to
-            // zero and the image overflows under the foreground again. Drop
-            // the containment so the box grows around the image. A scroll effect
-            // can pull its box up by a negative margin its layer clips: in flow
-            // and unclipped, that lifts the image over the section before it.
-            // The image can carry one too, which lays the images a section
-            // holds for each device over one another.
-            $parts[] = $scope . ':is(' . $backdrop . ',' . $backdrop . ' .wp-block-group):has(' . $figure . '){position:relative!important;inset:auto!important;margin-block:0!important;height:auto!important;min-height:0!important;overflow:visible!important;transform:none!important;z-index:auto!important;container-type:normal!important;contain:none!important}'
-                . $scope . $backdrop . ' ' . $figure . ',' . $scope . $backdrop . ' ' . $figure . ' img{display:block!important;position:relative!important;inset:auto!important;margin-block:0!important;height:auto!important;width:100%!important;max-width:100%!important}';
+            $parts[] = self::clickThroughToImage('>' . $backdrop)
+                // Keep a negative-z backdrop above the editor's outer canvas
+                // surface, just as it sits above the page's canvas surface.
+                . ':root .editor-styles-wrapper:has(' . $backdrop . '){isolation:isolate}';
         }
         if ( str_contains($serializedBlocks, RichTextElementConverter::EMPTY_SOURCE_PARAGRAPH_CLASS) ) {
             // Saved, an empty source text block is an empty element with no line
@@ -1734,5 +1721,23 @@ final class EngineSupportCss
             static fn (string $css): CascadeRule => new CascadeRule(CascadeLayer::SECONDARY_BLOCK_RENDER_REPAIR, $css),
             $parts
         );
+    }
+
+    /**
+     * Lets clicks reach an image that lies under the rest of its box: through
+     * the box itself, whose own tint (`::after`) can cover the image, and
+     * through the layers beside it. Text, buttons and images keep their clicks.
+     */
+    private static function clickThroughToImage(string $imagePath): string
+    {
+        $box = ':root .editor-styles-wrapper :is(.block-editor-block-list__layout,.wp-block-group):has(' . $imagePath . ')';
+        return self::clickThroughLayer($box);
+    }
+
+    /** Lets clicks through a layer's own box and its layout containers, not through what they hold. */
+    private static function clickThroughLayer(string $layer): string
+    {
+        return $layer . ',' . $layer . ' .block-editor-block-list__block.block-editor-block-list__layout:not(.has-background,.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_PANEL_CLASS . '){pointer-events:none}'
+            . $layer . ' :is(.block-list-appender,[contenteditable],.wp-block-heading,a,button,input,select,textarea,figure.wp-block-image,img){pointer-events:auto}';
     }
 }

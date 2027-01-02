@@ -379,16 +379,14 @@ final class SourceBlockAttributeProjector
                 }
             } elseif ( ! in_array(self::LINK_POSITIONED_IMAGE_FIGURE_CLASS, SourceDom::tokens((string) $attrs['className']), true) && $this->sourceImageFillsParent($sourceElement) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS);
-                // The canvas copy of an author `position:…!important` keeps
-                // its `!important`, so it beats the plain in-flow rule that
-                // makes a fill image selectable; the figure stays a layer
-                // under the foreground (#8701).
+                // Keep the existing transport marker for byte-stable saved
+                // markup. The canvas no longer resets important positioning.
                 if ( array( 0, 0, 0 ) !== $this->styleResolver->authorImportantDeclarationSpecificity($sourceElement, array( 'position' )) ) {
                     $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], self::IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS);
                 }
                 $parent = $sourceElement->parentNode;
-                // A figure that is the layer itself has no host to put in
-                // flow and no positioned layer later in its own box.
+                // A figure that is the layer itself has no separate host or
+                // positioned sibling later in its own box.
                 if ( $parent instanceof DOMElement && ! in_array(self::FILL_LAYER_IMAGE_FIGURE_CLASS, SourceDom::tokens((string) ($attrs['className'] ?? '')), true) ) {
                     $position = CssValueInspector::comparable((string) ($this->styleResolver->structuralPresentationDeclarations($parent)['position'] ?? ''));
                     if ( in_array($position, array( 'absolute', 'fixed' ), true) ) {
@@ -1038,8 +1036,8 @@ final class SourceBlockAttributeProjector
      * on the front end, even when the image comes after that content in source
      * order. In the editor, a foreground block can cover the image's centre
      * and intercept clicks meant to select or replace the image. Mark the
-     * image so the editor gives it its own place in flow; the front end keeps
-     * the authored layer. Fill images and full-bleed layers (a backdrop that
+     * image so its editor containers can pass clicks through. Fill images
+     * and full-bleed layers (a backdrop that
      * covers its containing block) have their own editor handling.
      *
      * @param array<string, mixed> $attrs
@@ -1086,7 +1084,7 @@ final class SourceBlockAttributeProjector
             return $attrs;
         }
         $className = (string) ($attrs['className'] ?? '');
-        // The covering layer of a fill image already moves into editor flow.
+        // A covering layer of a fill image already gets click-through CSS.
         if ( ! in_array(self::IMAGE_COVERING_LAYER_CLASS, SourceDom::tokens($className), true) && $this->belongsToImageOverlay($sourceElement) ) {
             $attrs['className'] = $className = SourceDom::mergeClassNames($className, self::IMAGE_OVERLAY_LAYER_CLASS);
         } elseif ( $this->isPanelInOverlayLayer($sourceElement) ) {
@@ -1309,8 +1307,8 @@ final class SourceBlockAttributeProjector
     }
 
     /**
-     * Mark the covering layer itself, so only it moves into editor flow after
-     * a covered image. Every other positioned sibling keeps its geometry.
+     * Mark the covering layer itself so its empty areas pass clicks to the
+     * covered image without changing any sibling's geometry.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
