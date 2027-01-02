@@ -272,6 +272,14 @@ final class AuthorLayoutOwnership
             return true;
         }
 
+        // A parent can be hidden in the reference layout but become flex or
+        // grid in a media query. Put responsive item sizing on the paragraph
+        // itself, not on an inline RichText run inside the actual item.
+        if ( $this->isDirectChildOfAuthorOwnedLayout($element)
+            && array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'width', 'min-width', 'max-width', 'inline-size', 'min-inline-size', 'max-inline-size' )) ) {
+            return true;
+        }
+
         if ( ! $this->wrapperCoalescer->isDirectChildOfStructuralLayout($element) ) {
             return false;
         }

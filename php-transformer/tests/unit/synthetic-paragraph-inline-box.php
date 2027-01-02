@@ -15,6 +15,8 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
@@ -71,6 +73,32 @@ foreach ( array('plain' => '', 'data hook' => ' data-hook="x"') as $label => $at
     $paragraph = $paragraphs->item(0);
     $assert($paragraph instanceof DOMElement && in_array($synthetic, explode(' ', $paragraph->getAttribute('class')), true), $label . ': price inline carrier resets paragraph margins', $markup);
     $assert($paragraph instanceof DOMElement && ! str_contains($paragraph->getAttribute('class'), SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_UNDECORATED_CLASS), $label . ': no undecorated-anchor class without anchors');
+}
+
+// A full-width label must size the flex item, not its inner RichText mark,
+// even if the flex row only becomes visible at the narrow breakpoint.
+$choices = ( new HtmlTransformer() )->transform(
+    '<style>.options{display:flex;flex-wrap:wrap;gap:8px;align-items:center}'
+    . '.options>span{font-weight:700;min-width:3em}.compact{display:none}'
+    . '@media(max-width:720px){.compact{display:flex}.options>span{width:100%}}</style>'
+    . '<main><div class="options"><span>Finish</span><button type="button">Matte</button><button type="button">Gloss</button></div>'
+    . '<div class="options compact"><span>Size</span><button type="button">Large</button><button type="button">Small</button></div></main>'
+)->toArray();
+$choicesDom = new DOMDocument();
+$choicesDom->loadHTML((string) $choices['serialized_blocks'], LIBXML_NOERROR);
+$xpath = new DOMXPath($choicesDom);
+foreach ( array( 'Finish', 'Size' ) as $label ) {
+    $item = $xpath->query('//div[contains(@class,"options")]/p[normalize-space(.)="' . $label . '"]')->item(0);
+    $matched = false;
+    ( new CssStylesheetTransformer() )->transformStyleRules($css($choices), static function (string $selectors, string $body, array $conditions) use ($item, &$matched): string {
+        if ( $item instanceof DOMElement && 'width:100%' === trim($body) && array( '@media(max-width:720px)' ) === $conditions ) {
+            foreach ( CssStylesheetTransformer::splitSelectorList($selectors) ?? array() as $selector ) {
+                $matched = $matched || CssSelectorMatcher::matches($item, CssSelectorMatcher::parse($selector))['matches'];
+            }
+        }
+        return $body;
+    });
+    $assert($matched, $label . ': the narrow breakpoint sizes the flex item itself');
 }
 
 if ( $failures > 0 ) {
