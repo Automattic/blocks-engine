@@ -62,8 +62,17 @@ final class ThemeBootstrap
      * second rule outranks Core's rule for blocks it does not let the owner
      * edit, but not an authored `pointer-events:none`: a part whose own block
      * is the click-through layer stays click-through.
+     *
+     * A part that holds only what some devices show (a carousel slide the
+     * phone alone has) gives up its box in the editor too: where the content
+     * is hidden, the empty box would still take a place in a grid.
      */
-    public const EDITOR_SHELL_TRANSPORT_INTERACTION_CSS = ':root .block-editor-block-list__block.wp-block-template-part.blocks-engine-shell-transport{pointer-events:none}:root .blocks-engine-shell-transport>.block-editor-block-list__block{pointer-events:auto}' . EditorShellTransportRuntime::CSS;
+    public const EDITOR_SHELL_TRANSPORT_INTERACTION_CSS = ':root .block-editor-block-list__block.wp-block-template-part.blocks-engine-shell-transport{pointer-events:none}:root .blocks-engine-shell-transport>.block-editor-block-list__block{pointer-events:auto}'
+        . ':root .block-editor-block-list__block.wp-block-template-part.blocks-engine-shell-transport:where(:has(>' . self::DEVICE_VARIANT . '):not(:has(>:not(' . self::DEVICE_VARIANT . ')))){display:contents}'
+        . EditorShellTransportRuntime::CSS;
+
+    /** A block the capture shows on some devices only. A published theme gives the device classes its own prefix. */
+    private const DEVICE_VARIANT = ':is([' . CaptureEvidence::DEVICE_ONLY . '],[' . CaptureEvidence::DEVICE_HIDE . '],[class*="-device-only-"],[class*="-device-hide-"])';
 
     /** Keeps the shell transport and synthetic landmarks boxless on the frontend only. */
     public const FRONTEND_SHELL_TRANSPORT_CSS = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) :where(.blocks-engine-shell-transport){display:contents}:where(body:not(.editor-styles-wrapper):not(.wp-admin)) :where(.blocks-engine-shell-landmark){display:contents}';
@@ -263,6 +272,7 @@ PHP;
             self::EDITOR_UNCAPTURED_LISTING_CSS,
             IntrinsicFeaturedImage::CSS,
             CommentAreaRuntime::CSS,
+            CommentAreaRuntime::EDITOR_CSS,
             SyncedPatternProjection::EDITOR_CONTAINER_CSS,
         ));
     }
@@ -734,7 +744,7 @@ PHP;
                 // The editor matches a post design by its template alone, so
                 // that design's member posts share one scope and one entry.
                 if ('post_template' === ($editorScope['kind'] ?? null)) unset($editorScope['source_path']);
-                $style = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => $asset['content_hash'], 'scopes' => array($editorScope), 'template_part_slugs' => array_keys($partSlugs), 'media' => $asset['source_media'] ?? self::defaultDeviceStylesheetMedia($enqueue), 'author_css' => 'engine-support' !== ($asset['source'] ?? '') || PrevailingTextStyles::owns($asset), 'captured_base' => PrevailingTextStyles::isCapturedBase($asset), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn(mixed $value): bool => null !== $value);
+                $style = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => $asset['content_hash'], 'scopes' => array($editorScope), 'template_part_slugs' => array_keys($partSlugs), 'media' => isset($enqueue[CaptureEvidence::DEVICE_STYLE]) ? self::defaultDeviceStylesheetMedia($enqueue) : $asset['source_media'] ?? (string) $enqueue['media'], 'author_css' => 'engine-support' !== ($asset['source'] ?? '') || PrevailingTextStyles::owns($asset), 'captured_base' => PrevailingTextStyles::isCapturedBase($asset), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn(mixed $value): bool => null !== $value);
                 if (isset($editorStyleKeys[$key = serialize($style)])) continue;
                 $editorStyleKeys[$key] = true;
                 $editorStyles[] = $style;
@@ -1243,6 +1253,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         $editorCss = self::EDITOR_CORE_IMAGE_INTERACTION_CSS . self::EDITOR_POST_TITLE_INTERACTION_CSS . self::EDITOR_LINK_INTERACTION_CSS . self::EDITOR_TRANSITION_CSS;
         if (array() !== $parts) $editorCss .= self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS;
         if (ThemeTemplates::frameContent($templates)) $editorCss .= self::EDITOR_FRAME_CONTENT_CSS;
+        if (self::markupContains($documents, RenderMetadataVocabulary::COMMENT_LAUNCHER_CLASS)) $editorCss .= CommentAreaRuntime::EDITOR_CSS;
         foreach ($pages as $page) if (str_contains((string) ($page['canonical_block_markup'] ?? ''), WordPressSitePlan::SYNCED_PATTERN_TOKEN_PREFIX)) {
             $editorCss .= SyncedPatternProjection::EDITOR_CONTAINER_CSS;
             break;

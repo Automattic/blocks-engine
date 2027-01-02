@@ -14,6 +14,7 @@ inline-control-box
 navigation-source-panel-list-display
 navigation-capture-breakpoint
 captured-navigation-artwork
+captured-menu-link-padding
 portable-gallery-controls
 editor-layer-parity
 device-image-editor-selection
