@@ -223,7 +223,9 @@ final class FormPresentationGraphBuilder
         'height', 'width', 'min-height', 'min-width', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
         'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end',
     );
-    /** The one state condition a graph carries: a proxy painted by its checked control. */
+    /** Box shadow is reported only in checked label patches, not in resting roles. */
+    private const CHECKED_LABEL_SHADOW = array('box-shadow');
+    /** The one state condition a graph carries, for wrapping labels and proxies. */
     private const CHECKED_STATE = array( 'kind' => 'state', 'state' => 'checked' );
     /** A control proxy glyph's standalone markup budget. */
     private const MAX_GLYPH_BYTES = 4096;
@@ -718,6 +720,7 @@ final class FormPresentationGraphBuilder
         $labelRows = array();
         $exclusiveAncestors = (new FormControlTopologyBuilder())->exclusiveWrapperAncestors($form, $this->controlElements);
         $formControls = $this->controls($form);
+        $shadows = null;
 
         foreach ( $formControls as $index => $control ) {
             if ( $index >= self::MAX_CONTROLS ) {
@@ -764,6 +767,28 @@ final class FormPresentationGraphBuilder
                 }
                 $styles = $this->styles($matched['base'], $element, null, $customPropertyAnalysis['rules'], true);
                 $provenance = array_merge($this->provenance($matched['base'], null), $this->provenance(self::inlineVariableFacts($matched['base'], $element), null));
+                if ( 'label' === $role && self::isChoiceControl($control) && 'label' === strtolower($element->tagName) && $element->contains($control) ) {
+                    $properties = array_merge(self::PROPERTIES, self::rolePaintProperties($role, $element));
+                    $facts = $this->checkedFacts($control, $element, null, $matched['base'], $analysis['rules'], $properties, wrappingLabel: true);
+                    $shadows ??= $this->checkedLabelShadowRules($stylesheets, $inlineCss, $controlsForCustomProperties);
+                    $rest = $styles;
+                    if ( $shadows['checked'] ) {
+                        $shadowBase = array_intersect_key($this->matched($element, $shadows['base'], paint: self::CHECKED_LABEL_SHADOW)['base'], array('box-shadow' => true));
+                        $shadowFacts = $this->checkedFacts($control, $element, null, $shadowBase, $shadows['checked'], self::CHECKED_LABEL_SHADOW, wrappingLabel: true);
+                        if ( $shadowFacts ) {
+                            $facts += $shadowFacts;
+                            $rest += $this->styles($shadowBase, $element, null, $customPropertyAnalysis['rules'], true);
+                        }
+                    }
+                    $patch = array_diff_assoc($this->styles($facts, $element, self::CHECKED_STATE, $customPropertyAnalysis['rules']), $rest);
+                    if ( array() !== $patch ) {
+                        if ( count($variants) >= self::MAX_VARIANTS ) { $this->truncated = true; $this->diagnostics[] = 'variant_limit'; }
+                        else {
+                            $facts = array_filter($facts, static fn (string $property): bool => isset($patch[self::key($property)]), ARRAY_FILTER_USE_KEY);
+                            $variants[] = array( 'index' => $index, 'role' => 'label', 'condition' => self::CHECKED_STATE, 'style_patch' => $patch, 'precedence' => $this->precedence($facts), 'provenance' => $this->provenance($facts, self::CHECKED_STATE) );
+                        }
+                    }
+                }
                 $conditional = $this->effectiveConditional($matched['conditional'], $matched['base']);
                 foreach ($matched['base'] as $property => $fact) {
                     foreach ($this->customProperties->conditionsChanging($fact['value'], $element, $customPropertyAnalysis['rules'], true) as $condition) $conditional[json_encode($condition)][$property] ??= $fact;
@@ -1164,10 +1189,17 @@ final class FormPresentationGraphBuilder
             }
             $isVisualPart = 'visual_part' === ($variant['role'] ?? null); $isVisualGroup = 'visual_group' === ($variant['role'] ?? null);
             $keys = $isVisualPart ? array( 'index', 'role', 'part_id', 'condition', 'style_patch', 'precedence', 'provenance' ) : ($isVisualGroup ? array( 'role', 'group_id', 'condition', 'style_patch', 'precedence', 'provenance' ) : array( 'index', 'role', 'condition', 'style_patch', 'precedence', 'provenance' ));
-            if ( ! is_array($variant) || array_diff(array_keys($variant), $keys) || (! $isVisualGroup && (! is_int($variant['index'] ?? null) || $variant['index'] < 0 || $variant['index'] >= self::MAX_CONTROLS)) || ! in_array($variant['role'] ?? null, $v2 ? array( 'control', 'label', 'required_marker', 'caption', 'control_container', 'visual_part', 'visual_group', 'control_proxy' ) : array( 'control', 'label' ), true) || ($isVisualPart ? (! is_string($variant['part_id'] ?? null) || ! isset($partIds[$variant['part_id']]) || $variant['index'] !== $partIds[$variant['part_id']]) : ($isVisualGroup ? (! is_string($variant['group_id'] ?? null) || ! isset($groupIds[$variant['group_id']])) : (isset($variant['part_id']) || isset($variant['group_id'])))) || ! is_array($variant['condition'] ?? null) || ('control_proxy' === $variant['role'] ? (self::CHECKED_STATE !== $variant['condition'] || ! isset($proxyIndexes[$variant['index']])) : ! self::validCondition($variant['condition'])) || ! is_array($variant['style_patch'] ?? null) || array() === $variant['style_patch'] || ! is_array($variant['precedence'] ?? null) || ! is_array($variant['provenance'] ?? null) ) {
+            $condition = $variant['condition'] ?? null;
+            $validCondition = is_array($condition) && match ($variant['role'] ?? null) {
+                'control_proxy' => self::CHECKED_STATE === $condition && is_int($variant['index'] ?? null) && isset($proxyIndexes[$variant['index']]),
+                'label' => self::CHECKED_STATE === $condition || self::validCondition($condition),
+                default => self::validCondition($condition),
+            };
+            if ( ! is_array($variant) || array_diff(array_keys($variant), $keys) || (! $isVisualGroup && (! is_int($variant['index'] ?? null) || $variant['index'] < 0 || $variant['index'] >= self::MAX_CONTROLS)) || ! in_array($variant['role'] ?? null, $v2 ? array( 'control', 'label', 'required_marker', 'caption', 'control_container', 'visual_part', 'visual_group', 'control_proxy' ) : array( 'control', 'label' ), true) || ($isVisualPart ? (! is_string($variant['part_id'] ?? null) || ! isset($partIds[$variant['part_id']]) || $variant['index'] !== $partIds[$variant['part_id']]) : ($isVisualGroup ? (! is_string($variant['group_id'] ?? null) || ! isset($groupIds[$variant['group_id']])) : (isset($variant['part_id']) || isset($variant['group_id'])))) || ! $validCondition || ! is_array($variant['style_patch'] ?? null) || array() === $variant['style_patch'] || ! is_array($variant['precedence'] ?? null) || ! is_array($variant['provenance'] ?? null) ) {
                 throw new InvalidArgumentException('Form presentation variant is invalid.');
             }
             $variantProperties = 'control_proxy' === $variant['role'] ? self::CHOICE_PROXY_PROPERTIES : self::roleProperties($variant['role']);
+            if ( 'label' === $variant['role'] && self::CHECKED_STATE === $variant['condition'] ) $variantProperties = array_merge($variantProperties, self::CHECKED_LABEL_SHADOW);
             self::assertStyles($variant['style_patch'], 'caption' === $variant['role'] ? self::CAPTION_LAYER_PROPERTIES : $variantProperties);
             if ( 'caption' === $variant['role'] && ! isset($captionLayers[$variant['index']]) ) throw new InvalidArgumentException('Form presentation caption variant has no caption layer.');
             if ( 'control_container' === $variant['role'] ) $containerVariants[$variant['index']] = true;
@@ -1411,34 +1443,90 @@ final class FormPresentationGraphBuilder
     }
 
     /**
-     * The facts the control's `input:checked + proxy` / `input:checked ~ proxy`
-     * rules win over `$base` on the proxy, or on one `$descendant` of it when
-     * the rule continues past the proxy (`input:checked + span svg`). Only
-     * facts a checked rule wins are returned.
+     * Read shadows separately so existing roles and variants keep their
+     * vocabulary, source order and rule budget.
+     *
+     * @param list<array<string, mixed>> $stylesheets @param list<DOMElement> $elements
+     * @return array{base: list<array<string, mixed>>, checked: list<array<string, mixed>>}
+     */
+    private function checkedLabelShadowRules(array $stylesheets, string $inlineCss, array $elements): array
+    {
+        $result = array('base' => array(), 'checked' => array());
+        $css = array() === $stylesheets ? array($inlineCss) : array_map(static fn (array $sheet): string => (string) ($sheet['cascade_content'] ?? $sheet['content'] ?? ''), $stylesheets);
+        if ( ! array_filter($css, static fn (string $text): bool => false !== stripos($text, 'box-shadow') && false !== stripos($text, ':checked')) ) return $result;
+        $filter = $this->cascadeFilter($elements, retainUnsupported: false);
+        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, self::CHECKED_LABEL_SHADOW, CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, static fn (array $parsed, string $selector): bool => self::checkedLabelSelector($selector) !== null || $filter($parsed, $selector), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
+        if ( $analysis['truncated'] ) return $result;
+        foreach ( $analysis['rules'] as $rule ) {
+            if ( null !== $rule['condition'] ) continue;
+            if ( self::checkedLabelSelector($rule['selector']) !== null ) $result['checked'][] = $rule;
+            elseif ( $rule['parsed_selector']['supported'] ) $result['base'][] = $rule;
+        }
+        return $result;
+    }
+
+    /**
+     * The facts the control's checked rules win over `$base`: on its wrapping
+     * label (`label:has(input:checked)`), its sibling proxy, or one descendant
+     * of the proxy (`input:checked + span svg`).
      *
      * @param array<string, array<string, mixed>> $base @param list<array<string, mixed>> $rules @param list<string> $properties
      * @return array<string, array<string, mixed>>
      */
-    private function checkedFacts(DOMElement $control, DOMElement $proxy, ?DOMElement $descendant, array $base, array $rules, array $properties): array
+    private function checkedFacts(DOMElement $control, DOMElement $target, ?DOMElement $descendant, array $base, array $rules, array $properties, bool $wrappingLabel = false): array
     {
         $checked = $base;
         foreach ( $rules as $rule ) {
-            if ( null !== ($rule['condition'] ?? null) || ! is_string($rule['selector'] ?? null) || 1 !== substr_count($rule['selector'], ':checked')
-                || 1 !== preg_match('/^(?<left>.+?):checked(?<right>\s*[+~]\s*[^\s+~>,()]+)(?<tail>(?:\s*>\s*|\s+)[^\s+~>,()]+)?$/D', $rule['selector'], $parts)
-                || ( null === $descendant ) !== ( '' === ($parts['tail'] ?? '') ) ) continue;
-            $left = CssSelectorMatcher::parse($parts['left']);
-            $rewritten = CssSelectorMatcher::parse($parts['left'] . $parts['right'] . ($parts['tail'] ?? ''));
-            if ( ! $left['supported'] || ! $rewritten['supported'] || null !== $left['pseudo_state_suffix_span'] || null !== $rewritten['pseudo_state_suffix_span']
-                || ! CssSelectorMatcher::matches($control, $left)['matches'] || ! CssSelectorMatcher::matches($descendant ?? $proxy, $rewritten)['matches'] ) continue;
-            // The tail must name an element inside this proxy, not one past it.
-            if ( null !== $descendant && ! CssSelectorMatcher::matches($proxy, CssSelectorMatcher::parse($parts['left'] . $parts['right']))['matches'] ) continue;
+            if ( null !== ($rule['condition'] ?? null) || ! is_string($rule['selector'] ?? null) ) continue;
+            $specificity = $wrappingLabel
+                ? self::checkedLabelSpecificity($control, $target, $rule['selector'])
+                : self::checkedProxySpecificity($control, $target, $descendant, $rule['selector']);
+            if ( null === $specificity ) continue;
             foreach ( $rule['declarations'] as $declarationOrder => $declaration ) {
-                if ( ! in_array($declaration['name'], $properties, true) ) continue;
-                $important = 1 === preg_match('/\s*!important\s*$/i', $declaration['value']);
-                CssCascade::apply($checked, $declaration['name'], array( 'value' => preg_replace('/\s*!important\s*$/i', '', $declaration['value']) ?? $declaration['value'], 'path' => $rule['path'], 'hash' => $rule['hash'], 'selector' => $rule['selector'], 'order' => $rule['order'], 'declaration_order' => $declarationOrder, 'specificity' => CssSelectorMatcher::specificity($rewritten) + 10, 'important' => $important, 'layer' => $rule['layer'] ?? null, 'checked' => true ));
+                $declarations = ! $wrappingLabel ? array( $declaration['name'] => $declaration['value'] )
+                    : (in_array($declaration['name'], self::BORDER_SIDES, true) ? $this->borderSideLonghands($declaration['name'], $declaration['value']) : $this->flexFlowLonghands($declaration));
+                foreach ( $declarations as $name => $value ) {
+                    if ( ! in_array($name, $properties, true) ) continue;
+                    $important = 1 === preg_match('/\s*!important\s*$/i', $value);
+                    CssCascade::apply($checked, $name, array( 'value' => preg_replace('/\s*!important\s*$/i', '', $value) ?? $value, 'path' => $rule['path'], 'hash' => $rule['hash'], 'selector' => $rule['selector'], 'order' => $rule['order'], 'declaration_order' => $declarationOrder, 'specificity' => $specificity, 'important' => $important, 'layer' => $rule['layer'] ?? null, 'checked' => true ));
+                }
             }
         }
         return array_filter($this->shorthandCascade($checked), static fn (array $fact): bool => ! empty($fact['checked']));
+    }
+
+    /** @return array{array<string, mixed>, bool, bool}|null */
+    private static function checkedLabelSelector(string $selector): ?array
+    {
+        if ( 1 !== preg_match('/^(?<subject>.+):has\(\s*(?:(?<child>>)\s*)?(?<input>input)?:checked\s*\)$/iD', $selector, $parts, PREG_UNMATCHED_AS_NULL)
+            || rtrim($parts['subject']) !== $parts['subject'] || ( null !== $parts['child'] && null === $parts['input'] ) ) return null;
+        $subject = CssSelectorMatcher::parse($parts['subject']);
+        $compound = $subject['compounds'][array_key_last($subject['compounds'])] ?? null;
+        return $subject['supported'] && 'label' === ($compound['type'] ?? null) && null === $subject['pseudo_state_suffix_span']
+            ? array($subject, null !== $parts['child'], null !== $parts['input']) : null;
+    }
+
+    private static function checkedLabelSpecificity(DOMElement $control, DOMElement $label, string $selector): ?int
+    {
+        $parsed = self::checkedLabelSelector($selector);
+        if ( null === $parsed ) return null;
+        [$subject, $directChild, $hasInputType] = $parsed;
+        if ( ($directChild && ! $control->parentNode?->isSameNode($label)) || ! CssSelectorMatcher::matches($label, $subject)['matches'] ) return null;
+        // :has() weighs as its argument: one pseudo-class, plus an optional input type.
+        return CssSelectorMatcher::specificity($subject) + 10 + (int) $hasInputType;
+    }
+
+    private static function checkedProxySpecificity(DOMElement $control, DOMElement $proxy, ?DOMElement $descendant, string $selector): ?int
+    {
+        if ( 1 !== substr_count($selector, ':checked') || 1 !== preg_match('/^(?<left>.+?):checked(?<right>\s*[+~]\s*[^\s+~>,()]+)(?<tail>(?:\s*>\s*|\s+)[^\s+~>,()]+)?$/D', $selector, $parts)
+            || ( null === $descendant ) !== ( '' === ($parts['tail'] ?? '') ) ) return null;
+        $left = CssSelectorMatcher::parse($parts['left']);
+        $rewritten = CssSelectorMatcher::parse($parts['left'] . $parts['right'] . ($parts['tail'] ?? ''));
+        if ( ! $left['supported'] || ! $rewritten['supported'] || null !== $left['pseudo_state_suffix_span'] || null !== $rewritten['pseudo_state_suffix_span']
+            || ! CssSelectorMatcher::matches($control, $left)['matches'] || ! CssSelectorMatcher::matches($descendant ?? $proxy, $rewritten)['matches'] ) return null;
+        // The tail must name an element inside this proxy, not one past it.
+        if ( null !== $descendant && ! CssSelectorMatcher::matches($proxy, CssSelectorMatcher::parse($parts['left'] . $parts['right']))['matches'] ) return null;
+        return CssSelectorMatcher::specificity($rewritten) + 10;
     }
 
     /**
