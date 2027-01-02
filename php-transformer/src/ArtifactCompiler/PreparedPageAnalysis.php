@@ -27,11 +27,26 @@ final class PreparedPageAnalysis
         return $this->boxTrees ??= new BoxTreeIndex($this->files);
     }
 
-    /** @param list<string|array{file:string}> $evidence @param array<int,array<string,mixed>> $pageFiles */
-    public function selectorPruner(array $evidence, array $pageFiles): UnreachableSelectorPruner
+    /**
+     * @param list<string|array{file:string}> $evidence
+     * @param array<int,array<string,mixed>> $pageFiles
+     * @param array<string,mixed>|null $facts What the shared plan found out, see {@see selectorFacts()}.
+     */
+    public function selectorPruner(array $evidence, array $pageFiles, ?array $facts = null): UnreachableSelectorPruner
     {
-        $this->selectorPruner ??= new UnreachableSelectorPruner($this->evidenceTexts($evidence), true, ArtifactStylesheets::selectorStylesheets($this->files));
+        $this->selectorPruner ??= new UnreachableSelectorPruner($this->evidenceTexts($evidence), true, null === $facts ? ArtifactStylesheets::selectorStylesheets($this->files) : null, $facts);
         return $this->selectorPruner->forPageStylesheets(ArtifactStylesheets::selectorStylesheets($pageFiles));
+    }
+
+    /**
+     * What the site's selector evidence says, for every page of the import.
+     *
+     * @param list<string|array{file:string}> $evidence
+     * @return array<string,mixed>
+     */
+    public function selectorFacts(array $evidence): array
+    {
+        return (new UnreachableSelectorPruner($this->evidenceTexts($evidence), true, ArtifactStylesheets::selectorStylesheets($this->files)))->facts();
     }
 
     /**
