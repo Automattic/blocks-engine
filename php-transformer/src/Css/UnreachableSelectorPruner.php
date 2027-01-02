@@ -58,6 +58,8 @@ final class UnreachableSelectorPruner
     /** @var array<string, bool> */
     private array $evidenceContains = array();
     private ?UnusedCustomPropertyPruner $propertyPruner = null;
+    /** Whether the evidence holds a complete source document, which can prove that a type is absent. */
+    private readonly bool $judgesTypes;
     /** Whether any document of the site asks for a password, so that a page may sign in. */
     public readonly bool $hasPasswordField;
 
@@ -66,14 +68,15 @@ final class UnreachableSelectorPruner
      * @param bool $pruneTypes Whether evidence still describes source (not converted) element types.
      * @param list<string>|null $stylesheets Whole-site author styles, including inline sheets; null disables property pruning.
      */
-    public function __construct(array $texts, private bool $pruneTypes = false, ?array $stylesheets = null)
+    public function __construct(array $texts, bool $pruneTypes = false, ?array $stylesheets = null)
     {
         $this->evidenceText = implode("\n", $texts);
         $this->evidenceTexts = $texts;
         $this->evidenceChunks = new \stdClass();
         // Source documents that are not WordPress output never receive
         // WordPress's runtime state classes before conversion.
-        if ($pruneTypes && 1 === preg_match('/<html\b/i', $this->evidenceText)) $this->wordPressStates = 1 === preg_match(self::WORDPRESS_OUTPUT, $this->evidenceText);
+        $this->judgesTypes = $pruneTypes && 1 === preg_match('/<html\b/i', $this->evidenceText);
+        if ($this->judgesTypes) $this->wordPressStates = 1 === preg_match(self::WORDPRESS_OUTPUT, $this->evidenceText);
         $prefixes = $markup = array();
         foreach ($texts as $text) {
             // Set keys in place: a property union (`+=`) copies the whole set per text.
@@ -219,7 +222,21 @@ final class UnreachableSelectorPruner
         return array_map(static fn (string $css): string => $reachable[$css], array_values($stylesheets));
     }
 
+    /**
+     * Stylesheets without their unreachable arms, by text. Judging which
+     * custom properties are read needs them before the sheets themselves are
+     * pruned. The evidence never changes; a page's own sheets go with its clone.
+     *
+     * @var array<string, string>
+     */
+    private array $withoutArms = array();
+
     private function withoutUnreachableArms(string $css, bool $preserveIds): string
+    {
+        return $this->withoutArms[(int) $preserveIds . ':' . hash('xxh128', $css)] ??= $this->removeUnreachableArms($css, $preserveIds);
+    }
+
+    private function removeUnreachableArms(string $css, bool $preserveIds): string
     {
         $pruned = (new CssStylesheetTransformer())->transformStyleRules($css, function (string $prelude, string $body) use ($preserveIds): string {
             $arms = CssStylesheetTransformer::splitSelectorList($prelude);
@@ -284,7 +301,7 @@ final class UnreachableSelectorPruner
         // Only the source-side pass opts into type pruning. After conversion,
         // native block wrappers may legitimately introduce new element types.
         // Fragments do not prove absence outside their supplied subtree.
-        if ($this->pruneTypes && !str_contains($selector, 'BEESC') && preg_match('/<html\b/i', $this->evidenceText)) {
+        if ($this->judgesTypes && !str_contains($selector, 'BEESC')) {
             $host = CssSelectorMatcher::pseudoElementHost($selector);
             $parsed = CssSelectorMatcher::parse($host['selector'] ?? $selector);
             if ($parsed['supported']) {
@@ -312,7 +329,7 @@ final class UnreachableSelectorPruner
                 // Custom data/ARIA attributes have no implicit browser state;
                 // runtime and metadata mentions (including constructed prefixes)
                 // conservatively keep them live. Never inspect :not() arguments.
-                if ($this->pruneTypes && preg_match('/<html\b/i', $this->evidenceText)) {
+                if ($this->judgesTypes) {
                     $attribute = CssSelectorMatcher::parse('*' . substr($selector, $i, $close - $i + 1));
                     foreach ($attribute['compounds'][0]['attributes'] ?? array() as $requirement) {
                         $name = strtolower($requirement['name']);

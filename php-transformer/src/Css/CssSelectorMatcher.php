@@ -194,6 +194,35 @@ final class CssSelectorMatcher
         return true;
     }
 
+	private const MAX_NESTED_PARSES = 64;
+	private const MAX_NESTED_PARSE_BYTES = 96;
+	/** @var array<string, string> Serialized parses of short selectors that stand inside another one. */
+	private static array $nestedParses = array();
+
+	/**
+	 * A selector inside a functional pseudo-class. Stylesheets repeat a few of
+	 * them in thousands of selectors, such as the scope a capture writes in
+	 * front of each rule. Each caller gets a parse of its own: one array
+	 * shared by thousands of cached selectors costs more memory than it saves.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function parseNested(string $selector): array
+	{
+		if ( isset(self::$nestedParses[$selector]) ) {
+			return unserialize(self::$nestedParses[$selector], array( 'allowed_classes' => false ));
+		}
+		$parsed = self::parseUncached($selector);
+		if ( strlen($selector) <= self::MAX_NESTED_PARSE_BYTES ) {
+			if ( count(self::$nestedParses) >= self::MAX_NESTED_PARSES ) {
+				self::$nestedParses = array();
+			}
+			self::$nestedParses[$selector] = serialize($parsed);
+		}
+
+		return $parsed;
+	}
+
 	/** @return array<string, mixed> */
 	private static function parseUncached(string $selector): array
     {
@@ -448,7 +477,7 @@ final class CssSelectorMatcher
             if ( '' === $alternative ) {
                 return null;
             }
-            $parsed = self::parseUncached($alternative);
+            $parsed = self::parseNested($alternative);
             if ( ! ($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null) ) {
                 return null;
             }
@@ -503,7 +532,7 @@ final class CssSelectorMatcher
                     return null;
                 }
             }
-            $parsed = self::parseUncached($alternative);
+            $parsed = self::parseNested($alternative);
             if ( ! ($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null) ) {
                 return null;
             }
@@ -913,7 +942,7 @@ final class CssSelectorMatcher
             return null;
         }
         $inner = $argument['selector'];
-        $parsed = self::parseUncached($inner);
+        $parsed = self::parseNested($inner);
         if ( ! $parsed['supported'] ) {
             return $parsed;
         }
@@ -1017,7 +1046,7 @@ final class CssSelectorMatcher
                     if ( null === $listClosing || null === $alternatives ) {
                         return null;
                     }
-                    $argument = self::parseUncached($alternatives[0] ?? '');
+                    $argument = self::parseNested($alternatives[0] ?? '');
                     if ( ! $argument['supported'] || null !== $argument['pseudo_state_suffix_span'] ) {
                         return null;
                     }
@@ -1094,7 +1123,7 @@ final class CssSelectorMatcher
                     }
                     $alternatives = CssStylesheetTransformer::splitSelectorList($argument);
                     if (null === $alternatives) return null;
-                    $negated = self::parseUncached(count($alternatives) > 1 ? ':is(' . $argument . ')' : $argument);
+                    $negated = self::parseNested(count($alternatives) > 1 ? ':is(' . $argument . ')' : $argument);
                     if ( ! ($negated['supported'] ?? false) || null !== ($negated['pseudo_state_suffix_span'] ?? null) ) {
                         return null;
                     }
