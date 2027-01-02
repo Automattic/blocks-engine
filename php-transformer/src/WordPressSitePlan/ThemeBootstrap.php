@@ -1005,6 +1005,9 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         $navigationBlocks = array();
         if (self::markupContains($documents, 'blocksEngineNavigationOpener')) {
             $lines[] = NavigationOpenerRuntime::source();
+            if (self::markupContains($documents, '"capturedArtwork":')) {
+                $lines[] = NavigationOpenerRuntime::capturedArtworkSource();
+            }
         }
         self::serve($lines, $served, $units, 'navigation_opener');
         if (self::markupContains($documents, 'blocksEngineNavigationScrollControls')) {

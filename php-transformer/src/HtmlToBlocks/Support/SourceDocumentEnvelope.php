@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use DOMDocument;
@@ -132,8 +133,10 @@ final class SourceDocumentEnvelope
         }
 
         // Box-tree evidence binds to capture node identity, so a route read
-        // against it keeps the identity attributes; output never carries them.
-        return $this->styleResolver->innerHtml($body, $preserveEvidence);
+        // against it keeps the identity attributes. Even without a usable
+        // sidecar, a numbered control is evidence of capture provenance.
+        // bindSourceDocument() consumes the numbering before conversion.
+        return $this->styleResolver->innerHtml($body, $preserveEvidence || str_contains($html, BoxTree::NODE_ATTRIBUTE));
     }
 
     public function documentRootTheme(string $html): string
