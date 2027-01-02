@@ -49,7 +49,7 @@ final class ScriptHooks
             foreach ($sourceRoots as $root) self::expand($root, $units, $refs, $candidates);
             foreach ($document['rows'] as $ordinal => $row) {
                 $anchor = $document['anchors'][$ordinal] ?? null;
-                if (in_array($row['reason'], array('template', 'closed_dialog', 'superseded_navigation_toggle'), true) || (null === $anchor && 'inert_live_region_scaffolding' === $row['reason'])) {
+                if (in_array($row['reason'], array('template', 'superseded_navigation_toggle'), true)) {
                     $unplaced[] = $row;
                     continue;
                 }
@@ -84,8 +84,13 @@ final class ScriptHooks
                     foreach ($candidates as $candidateIndex => [$unit, $nodeIndex]) {
                         if (isset($used[$candidateIndex])) continue;
                         $node = $units[$unit]['nodes'][$nodeIndex];
-                        if (null !== $scopeOffset && ($candidateIndex <= $scope || $unit !== $scopeUnit || ($node['owner'] ?? null) !== $scopeOffset)) continue;
-                        $match = self::score($row, $anchor, $node, $published, null !== $scopeOffset);
+                        $inScope = null !== $scopeOffset && $candidateIndex > $scope && $unit === $scopeUnit && ($node['owner'] ?? null) === $scopeOffset;
+                        // A list item or other text owner can split into multiple
+                        // blocks. Allow an explicit inline identity outside the
+                        // guessed owner, but only when its visible text agrees.
+                        if (null !== $scopeOffset && !$inScope && !self::identifiesInline($row, $node)) continue;
+                        $match = self::score($row, $anchor, $node, $published, $inScope);
+                        if ($inScope && $match > 0) $match += 3000;
                         // Keep the first equally good carrier, in document order.
                         if ($match <= $score) continue;
                         $best = $candidateIndex;
@@ -183,8 +188,16 @@ final class ScriptHooks
                     $attributes = array_replace($attributes, $box);
                     $tag = $metadata['blocksEngineControlTagName'] ?? $tag;
                 }
+                $dialog = $metadata['blocksEngineDialog'] ?? null;
+                if (is_array($dialog['attributes'] ?? null)) {
+                    $attributes = array_replace($attributes, $dialog['attributes']);
+                    $tag = $dialog['tagName'] ?? $tag;
+                }
             }
-            if (!$root && null !== $parent) $node['owner'] = $stack[$parent][1]['token']['offset'];
+            if (!$root && null !== $parent) {
+                $node['owner'] = $stack[$parent][1]['token']['offset'];
+                if ('html' === $stack[$parent][1]['block']) $node['raw_descendant'] = true;
+            }
             if (!$root && null !== $parent && 'tab-list' === $stack[$parent][1]['block'] && 'button' === $tag && 'tab' === ($attributes['role'] ?? '')) {
                 $node['tab_list'] = $stack[$parent][1]['token']['offset'];
                 $node['tab_index'] = $stack[$parent][3] ?? 0;
@@ -222,6 +235,15 @@ final class ScriptHooks
         }
     }
 
+    /** @param array<string,mixed> $row @param array<string,mixed> $node */
+    private static function identifiesInline(array $row, array $node): bool
+    {
+        return !isset($node['token']) && $row['tag'] === $node['tag'] && (
+            ('' !== $row['id'] && $row['id'] === $node['id'])
+            || ('' !== $row['text'] && $row['text'] === $node['text'] && array_intersect($row['classes'], $node['classes']))
+        );
+    }
+
     /** @param array<string,mixed> $row @param array<string,mixed>|null $anchor @param array<string,mixed> $node @param array<string,string> $published */
     private static function score(array $row, ?array $anchor, array $node, array $published, bool $scoped = false): int
     {
@@ -238,7 +260,18 @@ final class ScriptHooks
         $inline = 'flattened_inline_text' === $row['reason'] && null === $anchor;
         $sameFormat = $sameTag || in_array(array($row['tag'], $node['tag']), array(array('b', 'strong'), array('strong', 'b'), array('i', 'em'), array('em', 'i')), true);
         $inlineFormat = $inline && ($sameFormat || ('mark' === $node['tag'] && (0 < $common || 0 < $matchingAttributes || $id)));
-        if ('' === $node['block'] && !isset($node['tab_list']) && !RichTextInlineTags::isAllowed($node['tag']) && !in_array($node['tag'], array('td', 'th'), true)) return 0;
+        $raw = !empty($node['raw_descendant']);
+        if ($raw && (!$sameTag || !($id || $matchingAttributes || $common || $text))) return 0;
+        if ('' === $node['block'] && !$raw && !isset($node['tab_list']) && !RichTextInlineTags::isAllowed($node['tag']) && !in_array($node['tag'], array('td', 'th'), true)) return 0;
+        // A control lowered to descriptive text has no interactive carrier.
+        if ('paragraph' === $node['block'] && in_array($row['tag'], array('input', 'select', 'textarea', 'output'), true)) return 0;
+        if ('dialog' === $row['tag'] && !$sameTag) return 0;
+        if (null === $anchor && 'inert_live_region_scaffolding' === $row['reason'] && !($sameTag && ($id || $matchingAttributes > (int) $sameRole))) return 0;
+        // A stand-alone link can borrow its synthetic paragraph's provenance,
+        // but the retained inline anchor is what visitors actually press.
+        if ('a' === $row['tag'] && 'a' === $node['tag'] && 'core/paragraph' === ($anchor['name'] ?? null) && ($id || $common || $matchingAttributes || $text)) {
+            return 2000 + 500 * (int) $id + 40 * (int) $text + min(19, $common + $matchingAttributes);
+        }
         if ($inline && (!$inlineFormat || (!$id && isset($node['token'])))) return 0;
         // A provenance anchor is evidence of retention on its own. The other
         // signals distinguish surviving blocks of that type, or recover an

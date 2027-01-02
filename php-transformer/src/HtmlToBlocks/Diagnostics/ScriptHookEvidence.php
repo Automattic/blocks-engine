@@ -32,7 +32,7 @@ final class ScriptHookEvidence
         $this->inlineParents = new SplObjectStorage();
         ['names' => $names, 'tags' => $tags, 'dataset' => $dataset] = (new RuntimeScriptEvidenceAnalyzer())->hookVocabulary($script);
         $scoped = new SplObjectStorage();
-        $inert = new SplObjectStorage();
+        $templates = new SplObjectStorage();
         foreach (array_merge(array($body), SourceDom::descendantElements($body)) as $element) {
             $tag = strtolower($element->tagName);
             $id = $element->getAttribute('id');
@@ -51,20 +51,19 @@ final class ScriptHookEvidence
                 if (count($attributes) < 48) $attributes[$name] = mb_strcut($attribute->nodeValue ?? '', 0, 512, 'UTF-8');
             }
             $parent = $element->parentNode;
-            $inertReason = $parent instanceof DOMElement ? ($inert[$parent] ?? null) : null;
-            $inertReason ??= match (true) {
-                'template' === $tag => 'template',
-                'dialog' === $tag && !$element->hasAttribute('open') => 'closed_dialog',
-                default => null,
-            };
-            if (null !== $inertReason) $inert[$element] = $inertReason;
+            $inTemplate = 'template' === $tag || ($parent instanceof DOMElement && $templates->contains($parent));
+            if ($inTemplate) $templates->attach($element);
             $inside = $parent instanceof DOMElement && $scoped->contains($parent);
             if ($inside || $target) $scoped->attach($element);
             if (!$target && !($inside && isset($tags[$tag]))) continue;
             $text = self::text($element->textContent);
             $container = RichTextInlineTags::isAllowed($tag) && $parent instanceof DOMElement ? self::textContainer($parent) : null;
             if (null !== $container) $this->inlineParents[$element] = $container;
-            $reason = $inertReason ?? match (true) {
+            // Resting state is not evidence of removal. Only use the dialog
+            // reason for the shell itself if projection finds no carrier.
+            $reason = match (true) {
+                $inTemplate => 'template',
+                'dialog' === $tag && !$element->hasAttribute('open') => 'closed_dialog',
                 '' === $text && ($element->hasAttribute('aria-live') || in_array($attributes['role'] ?? '', array('status', 'alert', 'log'), true)) => 'inert_live_region_scaffolding',
                 null !== $container => 'flattened_inline_text',
                 default => 'no_retained_element',
@@ -109,7 +108,7 @@ final class ScriptHookEvidence
         $selectors = array_fill_keys($superseded, true);
         foreach ($this->elements as $element) {
             if (!in_array(strtolower($element->tagName), array('button', 'a', 'input'), true)) continue;
-            if (in_array($rows[$this->elements[$element]]['reason'], array('template', 'closed_dialog'), true)) continue;
+            if ('template' === $rows[$this->elements[$element]]['reason']) continue;
             $id = $element->getAttribute('id');
             if (isset($selectors['#' . $id]) || array_intersect_key($selectors, array_fill_keys(array_map(static fn(string $class): string => '.' . $class, SourceDom::classNames($element)), true))) {
                 $rows[$this->elements[$element]]['reason'] = 'superseded_navigation_toggle';

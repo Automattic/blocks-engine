@@ -33,10 +33,15 @@ $cases = array(
         'document.querySelector("[data-empty], [data-counter], [data-bold], [data-strong], [data-em], [data-buy], [data-count]");',
         6, array('data-counter' => '', 'data-bold' => '', 'data-strong' => '', 'data-em' => '', 'data-buy' => '', 'data-count' => ''), array('flattened_inline_text'),
     ),
-    'inert subtrees' => array(
-        '<p>Before</p><template data-template><strong data-copy>A</strong></template><dialog data-dialog><p data-body>B</p></dialog><p>After</p>',
-        'document.querySelector("[data-template], [data-copy], [data-dialog], [data-body]");',
-        0, array(), array('template', 'template', 'closed_dialog', 'closed_dialog'),
+    'closed and hidden content versus inert templates' => array(
+        '<p>Before</p><template data-template><strong data-copy>A</strong></template><dialog id="panel" data-dialog><h2 id="title">Details</h2><p data-body hidden>More information</p><button id="close">Dismiss</button><img id="photo" alt=""><span id="status" aria-live="polite"></span></dialog><p>After</p>',
+        'document.querySelector("[data-template], [data-copy], [data-dialog], #title, [data-body], #close, #photo, #status");',
+        4, array('data-dialog' => '', 'data-body' => '', 'hidden' => ''), array('template', 'template', 'no_retained_element', 'inert_live_region_scaffolding'),
+    ),
+    'dialog links and retained form fields' => array(
+        '<dialog id="panel"><a class="teaser" href="/story/">Read the story</a><label>Find <input id="query" type="search" placeholder="Find"></label><form><label>Room <select id="room"></select></label><label>Day <input id="day" type="date" required></label><output id="estimate" aria-live="polite"></output><button>Go</button></form></dialog>',
+        'document.querySelector("#panel, .teaser, #query, #room, #day, #estimate");',
+        5, array('type' => 'date', 'aria-live' => 'polite'), array('no_retained_element'),
     ),
     'card button and folded frame' => array(
         '<article data-card><p>Read the card.</p><div data-frame><button data-buy>Buy now</button></div></article>',
@@ -99,6 +104,26 @@ foreach ($cases as $label => [$html, $script, $count, $attributes, $reasons]) {
     $assert($attributes === array_replace($attributes, $actual) && !array_diff_assoc($attributes, $actual), "$label: source attributes survive", json_encode($actual));
     $assert($artifacts($base['source_reports']['wordpress_site_plan']) === array_map($stripHooks, $emitted), "$label: unhooked block bytes are unchanged");
     $assert(!str_contains(json_encode($result), 'EVIDENCE_ONLY_SENTINEL'), "$label: script text was not emitted");
+    if ('closed and hidden content versus inert templates' === $label) {
+        $assert(array('panel', 'title', '', 'close') === array_column($hooks, 'id'), 'only retained dialog content is placed');
+        $shell = array_key_first($hooks);
+        $assert(str_contains($markup, '<div id="panel" class="wp-block-group ' . $shell . '"'), 'the dialog hook is on its native Group shell');
+    }
+    if ('dialog links and retained form fields' === $label) {
+        $assert(array('query') === array_column($report['unplaced'], 'id'), 'descriptive text is not a carrier for a search input');
+        $carriers = array();
+        foreach (HtmlTagScanner::scan($markup, '*') as $tag) {
+            foreach (preg_split('/\s+/', HtmlTagScanner::attribute($tag['tag'], 'class')) as $class) {
+                if (isset($hooks[$class])) $carriers[$class] = $tag['tag'];
+            }
+        }
+        foreach ($hooks as $class => $record) {
+            if ('dialog' === $record['tag']) continue;
+            $carrier = $carriers[$class] ?? '';
+            $assert(str_starts_with($carrier, '<' . $record['tag'] . ' '), 'hook goes on the retained link or raw field itself', $carrier);
+            $assert($record['id'] === HtmlTagScanner::attribute($carrier, 'id'), 'carrier retains the field identity', $carrier);
+        }
+    }
     if ('empty and repeated text in source order' === $label) {
         preg_match_all('/<p class="[^"]*(be-hook-[a-f0-9]{16}(?:-x)*)[^\"]*">/', $markup, $carriers);
         $values = array_map(static fn(string $class): string => $hooks[$class]['attributes']['data-count'] ?? '', $carriers[1]);
