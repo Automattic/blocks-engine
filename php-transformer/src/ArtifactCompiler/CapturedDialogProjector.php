@@ -1199,7 +1199,14 @@ final class CapturedDialogProjector
                 // The resting panel now holds the opened snapshot as its open
                 // content, so the trigger's copy of it is spent capture evidence.
                 if (array() !== $resting || null !== $nativeDialogHtml) {
-                    foreach ($triggers as $trigger) $trigger->removeAttribute(CaptureEvidence::DIALOG_PANEL_STATE);
+                    foreach ($triggers as $trigger) {
+                        $trigger->removeAttribute(CaptureEvidence::DIALOG_PANEL_STATE);
+                        // Keep existing report-backed button lowering. When the
+                        // envelope alone proves the binding, retain the source button.
+                        if (array() === $states && null !== $nativeDialogHtml && 'button' === strtolower($trigger->tagName)) {
+                            $trigger->setAttribute(EngineMarker::WRAPPED_NATIVE_DIALOG_TRIGGER, 'true');
+                        }
+                    }
                 }
                 if ($scopedPanel) {
                     foreach ($triggers as $trigger) {
@@ -1529,11 +1536,9 @@ final class CapturedDialogProjector
     {
         if (! SourceDom::hasClass($panel, CaptureEvidence::DIALOG_CLASS) || SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT)) return null;
         $closedHtml = json_decode($panel->getAttribute(CaptureEvidence::EXISTING_PANEL), true)['resting']['html'] ?? null;
-        if (! is_string($closedHtml)) return null;
-        $envelope = HtmlSerialization::parseFragment('<div data-dialog-root="true">' . $closedHtml . '</div>');
-        $root = (new DOMXPath($envelope))->query('//*[@data-dialog-root="true"]')?->item(0);
-        $native = $root instanceof DOMElement ? $this->soleElementChild($root) : null;
-        if (! $native instanceof DOMElement || 'dialog' !== strtolower($native->tagName) || $native->hasAttribute('open')) return null;
+        $native = is_string($closedHtml) ? $this->soleDialogInSnapshot($closedHtml) : null;
+        if (null === $native || $native->hasAttribute('open')) return null;
+        $envelope = $native->ownerDocument;
         $content = HtmlSerialization::parseFragment($this->restPanel($document, $panel, $resting, $trigger));
         $rest = (new DOMXPath($content))->query('//*[@id=' . $this->xpathLiteral($panel->getAttribute('id')) . ']')?->item(0);
         if (! $rest instanceof DOMElement) return null;
@@ -2166,7 +2171,39 @@ final class CapturedDialogProjector
         return false;
     }
 
-    /** Adopt only marked native panels left unclaimed by navigation retirement. */
+    private function soleDialogInSnapshot(string $html): ?DOMElement
+    {
+        if (strlen($html) > self::MAX_DIALOG_BYTES) return null;
+        $snapshot = HtmlSerialization::parseFragment('<div data-dialog-root="true">' . $html . '</div>');
+        $root = (new DOMXPath($snapshot))->query('//*[@data-dialog-root="true"]')?->item(0);
+        $dialog = $root instanceof DOMElement ? $this->soleElementChild($root) : null;
+
+        return $dialog instanceof DOMElement && 'dialog' === strtolower($dialog->tagName) ? $dialog : null;
+    }
+
+    /** The capture put the wiring on the envelope, not on its native dialog. */
+    private function hasWrappedNativeDialog(DOMXPath $xpath): bool
+    {
+        foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_PANEL . '][@' . CaptureEvidence::EXISTING_PANEL . '][@hidden][@aria-modal="true"]') ?: array() as $panel) {
+            if (! $panel instanceof DOMElement || !SourceDom::hasClass($panel, CaptureEvidence::DIALOG_CLASS) || SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT)) continue;
+            $key = trim($panel->getAttribute(CaptureEvidence::DIALOG_PANEL));
+            if (1 !== preg_match('/^[A-Za-z0-9_-]{1,64}$/', $key)) continue;
+            $resting = json_decode($panel->getAttribute(CaptureEvidence::EXISTING_PANEL), true)['resting'] ?? null;
+            if (true !== ($resting['hidden'] ?? null) || !is_string($resting['html'] ?? null)) continue;
+            $closed = $this->soleDialogInSnapshot($resting['html']);
+            if (null === $closed || $closed->hasAttribute('open')) continue;
+            foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . '=' . $this->xpathLiteral($key) . '][@' . CaptureEvidence::DIALOG_PANEL_STATE . ']') ?: array() as $trigger) {
+                if (! $trigger instanceof DOMElement || $key !== trim($trigger->getAttribute('aria-controls'))) continue;
+                $html = json_decode($trigger->getAttribute(CaptureEvidence::DIALOG_PANEL_STATE), true)['html'] ?? null;
+                $opened = is_string($html) ? $this->soleDialogInSnapshot($html) : null;
+                if (null !== $opened && $opened->hasAttribute('open') && $opened->getAttribute('id') === $closed->getAttribute('id')) return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Adopt marked native panels and verified native dialogs inside capture envelopes. */
     private function adoptNativeDialogsWithoutReport(array $files, array $diagnostics): array
     {
         $result = $this->retireOwnedDisclosureWithoutProjection($files, $diagnostics);
@@ -2180,7 +2217,7 @@ final class CapturedDialogProjector
                 || !str_contains($content, CaptureEvidence::DIALOG_TRIGGER)) continue;
             $document = HtmlSerialization::parseFragment($content);
             $xpath = new DOMXPath($document);
-            $matched = false;
+            $matched = $this->hasWrappedNativeDialog($xpath);
             foreach ($document->getElementsByTagName('dialog') as $panel) {
                 $key = trim($panel->getAttribute(CaptureEvidence::DIALOG_PANEL));
                 if ('' === $key) continue;

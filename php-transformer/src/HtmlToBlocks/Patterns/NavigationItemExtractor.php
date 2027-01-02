@@ -228,6 +228,12 @@ final class NavigationItemExtractor
                 continue;
             }
 
+            // A button bound to a projected dialog is an independent control,
+            // not chrome that the navigation may skip or flatten.
+            if ( $child instanceof DOMElement && 'button' === strtolower($child->tagName) && SourceDom::isBoundCapturedDialogTrigger($child) ) {
+                return array();
+            }
+
             if ( $child instanceof DOMElement && $this->discovery->shouldSkipNavigationChild($child, $element, $navigationContext) ) {
                 continue;
             }
