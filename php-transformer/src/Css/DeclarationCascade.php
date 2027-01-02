@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
+use function is_array;
+
 /** Shared author-origin declaration precedence. */
 final class DeclarationCascade
 {

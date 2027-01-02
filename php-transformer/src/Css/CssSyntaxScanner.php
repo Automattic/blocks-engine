@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
+use function count;
+use function in_array;
+use function strlen;
+
 /** Internal byte scanner shared by CSS source-preserving primitives. */
 final class CssSyntaxScanner
 {

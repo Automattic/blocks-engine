@@ -23,6 +23,12 @@ use DOMNode;
 use DOMText;
 use WeakMap;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /**
  * The engine's shared DOM reading vocabulary.
  *

@@ -27,6 +27,10 @@ use DOMNode;
 // Compiled to opcodes only when named: matching calls these millions of times a page.
 use function array_key_exists;
 use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
 
 /**
  * The restatement proof behind {@see WrapperDecision::restatedWrapperFold()}

@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Support;
 
+use function in_array;
+use function strlen;
+
 /**
  * Source-preserving declaration scan, with HTML comment, attribute and raw-text
  * boundaries. This is not a tree builder: offsets and payloads refer to the

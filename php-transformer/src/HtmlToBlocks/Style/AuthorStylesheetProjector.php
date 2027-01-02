@@ -28,6 +28,13 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeviceImageSourc
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /** Projects authored selectors and declarations onto canonical block markup. */
 final class AuthorStylesheetProjector
 {

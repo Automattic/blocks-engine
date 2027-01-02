@@ -5,6 +5,11 @@ namespace Automattic\BlocksEngine\PhpTransformer\Support;
 
 use DOMElement;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_string;
+
 /**
  * Shared vocabulary for reasoning about runtime CSS selectors.
  *

@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
+use function count;
+use function strlen;
+
 /** Immutable source offsets from one tokenization, including opaque declaration blocks. */
 final class CssRuleTree
 {

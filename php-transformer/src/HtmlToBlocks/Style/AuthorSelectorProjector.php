@@ -27,6 +27,13 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormContr
 use DOMElement;
 use WeakMap;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /**
  * Projects authored source selectors onto the canonical block markup the
  * source elements convert to: semantic tags, native controls, images,

@@ -6,6 +6,11 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+
 /** Context-free rightmost-compound prefilter; candidates still need selector matching. */
 final class CssSubjectIndex
 {

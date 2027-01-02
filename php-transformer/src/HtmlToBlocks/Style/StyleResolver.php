@@ -19,6 +19,12 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\GeneratedGutenbergClassPoli
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /**
  * Resolves source CSS into native block presentation attributes.
  */

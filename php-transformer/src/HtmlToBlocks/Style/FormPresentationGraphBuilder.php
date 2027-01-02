@@ -25,6 +25,15 @@ use DOMDocument;
 use DOMElement;
 use InvalidArgumentException;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_bool;
+use function is_int;
+use function is_string;
+use function strlen;
+
 /** Emits bounded presentation facts for provider-materialized form controls. */
 final class FormPresentationGraphBuilder
 {

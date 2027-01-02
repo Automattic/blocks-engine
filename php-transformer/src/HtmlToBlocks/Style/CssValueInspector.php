@@ -8,6 +8,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 
+use function count;
+use function in_array;
+use function strlen;
+
 /** Shared predicates for comparing CSS values without changing their authored form. */
 final class CssValueInspector
 {

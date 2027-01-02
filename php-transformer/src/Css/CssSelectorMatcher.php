@@ -15,6 +15,7 @@ use function count;
 use function is_array;
 use function ord;
 use function strlen;
+use function in_array;
 
 /** Parses a conservative CSS selector subset and matches it without mutating a DOM. */
 final class CssSelectorMatcher

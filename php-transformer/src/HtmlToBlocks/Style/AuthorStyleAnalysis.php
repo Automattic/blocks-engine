@@ -24,6 +24,13 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use DOMElement;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /** Per-transform author stylesheet inputs, source indexes, and selector state. */
 final class AuthorStyleAnalysis
 {

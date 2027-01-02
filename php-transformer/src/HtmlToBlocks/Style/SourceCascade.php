@@ -10,6 +10,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use DOMElement;
 
+use function array_key_exists;
+use function in_array;
+
 /**
  * The source document's cascade: which declarations win on an element, which
  * custom properties it sees, how specific a selector is, and whether at-rule

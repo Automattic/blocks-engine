@@ -12,6 +12,11 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 use SplObjectStorage;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+
 /**
  * Compares the resting source cascade with each device's: its recorded classes
  * and inline styles, and the stylesheets the capture loads on that device only.

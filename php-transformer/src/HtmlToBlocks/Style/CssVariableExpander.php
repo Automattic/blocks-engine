@@ -5,6 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 
+use function array_key_exists;
+use function is_string;
+use function strlen;
+
 /** Bounded substitution shared by element-scoped custom-property resolvers. */
 final class CssVariableExpander
 {
