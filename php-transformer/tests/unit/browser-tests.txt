@@ -7,4 +7,5 @@ button-placement-variable
 symbol-icon-proportions
 kept-tag-item
 decorative-line-phone-size
+picture-own-size-and-crop
 navigation-source-panel-list-display

@@ -28,6 +28,8 @@ final class DisclosureControlPresentation
 {
     /** Starts the class a core/details carries for the CSS of the control its summary replaces. */
     public const SUMMARY_MARKER_PREFIX = 'blocks-engine-disclosure-summary-';
+    /** A core/details made from another control: the author's `details` and `summary` rules are not for it. */
+    public const MADE_DETAILS_CLASS = 'blocks-engine-made-details';
 
     public const SUMMARY_CONTENT_CARRIER_CLASS = 'blocks-engine-summary-content-carrier';
 
@@ -368,7 +370,11 @@ final class DisclosureControlPresentation
      */
     public function disclosureSummaryMarker(DOMElement $summary, ?DOMElement $header = null, bool $panelFirst = false): string
     {
-        return $this->disclosureControlPresentation($summary, self::SUMMARY_MARKER_PREFIX, $header, $panelFirst)['className'];
+        $className = $this->disclosureControlPresentation($summary, self::SUMMARY_MARKER_PREFIX, $header, $panelFirst)['className'];
+
+        return 'summary' !== strtolower($summary->tagName) && ($this->styles->authorNamesType('details') || $this->styles->authorNamesType('summary'))
+            ? trim($className . ' ' . self::MADE_DETAILS_CLASS)
+            : $className;
     }
 
     /**

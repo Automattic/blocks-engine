@@ -15,6 +15,13 @@ final class TransformationEvidenceState
         $this->conversionDiagnostics[] = $finding;
     }
 
+    /** How much projecting a stylesheet rule has recorded so far, to tell whether a rule recorded something new. */
+    public function projectionRecordCount(): int
+    {
+        return count($this->conversionDiagnostics) + count($this->unscopedCoreSelectorDrops)
+            + count($this->responsiveGeometryAmbiguities) + count($this->responsiveHeightAmbiguities);
+    }
+
     public function conversionDiagnostics(): array
     {
         return $this->conversionDiagnostics;

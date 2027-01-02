@@ -42,4 +42,13 @@ $markup = (new HtmlTransformer())->transform('<!doctype html><html><head><style>
     . '<button type="submit">Go</button></form></main></body></html>')->toArray()['serialized_blocks'];
 $assert(1 === substr_count(strip_tags($markup), 'Account name') && str_contains($markup, '"labelClassName":"caption"'), 'A sibling label rides on its control: ' . $markup);
 
+// A label of the form itself stands above the row that holds its field.
+$markup = (new HtmlTransformer())->transform('<!doctype html><html><head><style>.row{display:flex;border:1px solid}</style></head><body><main><form>'
+    . '<label for="place">Town or postcode</label><div class="row"><input id="place" type="text" placeholder="e.g. Clifton"><button type="submit">Check</button></div>'
+    . '</form></main></body></html>')->toArray()['serialized_blocks'];
+$document = new DOMDocument();
+$document->loadHTML('<body>' . $markup . '</body>', LIBXML_NOERROR | LIBXML_NOWARNING);
+$labels = (new DOMXPath($document))->query('//form/label[@for="place"][normalize-space()="Town or postcode"]');
+$assert(1 === $labels->length && 1 === substr_count(strip_tags($markup), 'Town or postcode'), 'A label above the row stays above the row: ' . $markup);
+
 echo "Form caption row label once: passed\n";
