@@ -2906,13 +2906,14 @@ final class CssStylesheetTransformer
         $scopes = $this->renderScopes[$tree] ?? array();
         if (isset($scopes[$scope])) return $scopes[$scope];
         $records = array();
+        $doubtful = $tree->hasDoubtfulPreludes();
         foreach ($tree->rules($scope) as $rule) {
             ['start' => $start, 'boundary' => $boundary, 'end' => $end] = $rule;
-            if (';' === $tree->source[$boundary] || $tree->hasInvalidPrelude($start)) continue;
+            if (';' === $tree->source[$boundary] || ($doubtful && $tree->hasInvalidPrelude($start))) continue;
             $prelude = substr($tree->source, $start, $boundary - $start);
             $body = substr($tree->source, $boundary + 1, $end - $boundary - 1);
             $first = self::firstSignificantCharacter($prelude);
-            $kind = '@' === $first ? ($this->walksNestedRules($prelude) ? 2 : 0) : ('' !== $first && !$tree->hasUnbalancedPrelude($start) ? 1 : 0);
+            $kind = '@' === $first ? ($this->walksNestedRules($prelude) ? 2 : 0) : ('' !== $first && !($doubtful && $tree->hasUnbalancedPrelude($start)) ? 1 : 0);
             $records[] = array_merge($rule, array('prelude' => $prelude, 'body' => $body, 'kind' => $kind));
         }
         $scopes[$scope] = $records;
@@ -2960,9 +2961,10 @@ final class CssStylesheetTransformer
 
     private function visitTree(CssRuleTree $tree, int $scope, ?callable $visitStyleRule, ?callable $visitKeyframes, array $ancestors): void
     {
+        $doubtful = $tree->hasDoubtfulPreludes();
         foreach ($tree->rules($scope) as $rule) {
             ['start' => $start, 'boundary' => $boundary, 'end' => $end] = $rule;
-            if (';' === $tree->source[$boundary] || $tree->hasInvalidPrelude($start)) continue;
+            if (';' === $tree->source[$boundary] || ($doubtful && $tree->hasInvalidPrelude($start))) continue;
             $rawPrelude = substr($tree->source, $start, $boundary - $start);
             $prelude = CssSyntaxScanner::withoutComments($rawPrelude);
             $first = self::firstSignificantCharacter($prelude);
@@ -2981,7 +2983,7 @@ final class CssStylesheetTransformer
                 // when comment removal changed the token stream (e.g. a slash
                 // and a star on either side can form a new comment opener).
                 $valid = $rawPrelude === $prelude
-                    ? !$tree->hasUnbalancedPrelude($start)
+                    ? !($doubtful && $tree->hasUnbalancedPrelude($start))
                     : null !== self::splitSelectorList($prelude);
                 if ($valid) $visitStyleRule($prelude, substr($tree->source, $boundary + 1, $end - $boundary - 1), $ancestors);
             }

@@ -23,6 +23,12 @@ final class CssRuleTree
         return isset($this->invalidPreludes[$start]);
     }
 
+    /** Whether any prelude is invalid or unbalanced, so that most sheets need not ask about each rule. */
+    public function hasDoubtfulPreludes(): bool
+    {
+        return array() !== $this->invalidPreludes || array() !== $this->unbalancedPreludes;
+    }
+
     /** @var array<int, true> Block prelude offsets with an unmatched `)` or `]`. */
     private array $unbalancedPreludes = array();
 
@@ -192,6 +198,12 @@ final class CssRuleTree
             else $high = $middle;
         }
         return $this->rootBoundaries[$low] ?? null;
+    }
+
+    /** Whether the block holds a rule or statement the tree recorded: a block without another block never holds a rule. */
+    public function holdsRecords(int $scope): bool
+    {
+        return isset($this->heads[$scope]);
     }
 
     /** @return iterable<array{start:int, boundary:int, end:int}> Ephemeral visitor records, not retained nodes. */
