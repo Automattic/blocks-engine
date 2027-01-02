@@ -320,8 +320,7 @@ final class DeviceVariantGroups
         $without->removeAttribute($attribute);
         foreach ($this->attributeSelectors[$key] as $selector) {
             if ('tabindex' === $attribute && self::focusExcludes($selector, $with)) continue;
-            // Generated content is drawn by the element before it.
-            $parsed = CssSelectorMatcher::pseudoElementHost($selector)['parsed'] ?? CssSelectorMatcher::parse($selector);
+            $parsed = CssSelectorMatcher::parse($selector);
             // Position and nested relations need the live tree: assume a match.
             if (!$parsed['supported'] || 1 === preg_match('/:[\w-]*(?:child|of-type)\b|\((?:[^()]*[\s>+~])[^()]*\[/i', $selector)) return true;
             foreach ($parsed['compounds'] as $compound) {
