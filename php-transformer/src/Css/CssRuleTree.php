@@ -90,6 +90,9 @@ final class CssRuleTree
     /** Whole strings, comments and balanced groups at top level, with the inert text between them. */
     private const OPAQUE_RUN = '~\G(?:' . CssSyntaxScanner::WHOLE_GROUP . '|/(?!\*)|[^\\\\"\'/()[\]{};]++)++~';
 
+    /** The rest of a block that holds no other block, to its closing brace. */
+    private const FLAT_BLOCK = '~\G(?:' . CssSyntaxScanner::WHOLE_GROUP . '|/(?!\*)|[^\\\\"\'/()[\]{}]++)*+}~';
+
     public function __construct(public readonly string $source)
     {
         $state = CssSyntaxScanner::state();
@@ -121,9 +124,18 @@ final class CssRuleTree
             if ('{' === $character || '}' === $character || ';' === $character) {
                 if ('{' === $character) {
                     if ($unbalanced) $this->unbalancedPreludes[$start] = true;
-                    $stack[] = array($scope, $start, $offset);
-                    $scope = $offset;
-                    $start = $offset + 1;
+                    if (1 === preg_match(self::FLAT_BLOCK, $source, $block, 0, $offset + 1)) {
+                        // rules() reads its statements when asked for them.
+                        $end = $offset + strlen($block[0]);
+                        $this->ends[$offset] = $end;
+                        $this->append($scope, $start, $offset, $end);
+                        $offset = $end;
+                        $start = $end + 1;
+                    } else {
+                        $stack[] = array($scope, $start, $offset);
+                        $scope = $offset;
+                        $start = $offset + 1;
+                    }
                 } elseif ('}' === $character) {
                     if (!$stack) {
                         // Stays in the prelude of the rule that follows.
@@ -191,6 +203,13 @@ final class CssRuleTree
     /** @return iterable<array{start:int, boundary:int, end:int}> Ephemeral visitor records, not retained nodes. */
     public function rules(int $scope = -1): iterable
     {
+        if ($scope >= 0 && !isset($this->heads[$scope]) && isset($this->ends[$scope])) {
+            $inner = $scope + 1;
+            foreach ((new self(substr($this->source, $inner, $this->ends[$scope] - $inner)))->rules() as $rule) {
+                yield array('start' => $inner + $rule['start'], 'boundary' => $inner + $rule['boundary'], 'end' => $inner + $rule['end']);
+            }
+            return;
+        }
         for ($index = $this->heads[$scope] ?? -1; -1 !== $index; $index = $this->rules[$index + 3]) {
             yield array('start' => $this->rules[$index], 'boundary' => $this->rules[$index + 1], 'end' => $this->rules[$index + 2]);
         }
