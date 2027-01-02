@@ -236,14 +236,33 @@ $readStyles = static fn(string $css, string $body): array => (new OriginalHtmlSi
     'style.css' => $css,
 ), array('asset_base' => '/a/'))['looks'];
 $check(array() === $readStyles("h1{font-family:'A\xff'}", '<h1>Title</h1>'), 'A stylesheet in another encoding leaves the page importable.');
-$check(array() === $readStyles(str_repeat('.other{color:red}', 1200) . 'h1{font-weight:300}', '<h1>Title</h1>' . str_repeat('<p>Text</p>', 1000)), 'Excessive selector work leaves the host defaults alone.');
+$check(array() === $readStyles(str_repeat('.other{color:red}', 9000) . 'h1{font-weight:300}', '<h1>Title</h1>' . str_repeat('<p>Text</p>', 1000)), 'Excessive selector work leaves the host defaults alone.');
 $cards = str_repeat('<a href="/"><h3>Item</h3><img src="a.png"></a>', 3);
 $paint = 'a,button{padding:10px 20px;background:blue;color:white}button{background:green}';
 $actions = $readStyles($paint, $cards . '<button>Go</button>');
 $check(str_contains(implode(';', array_column($actions['button'], 'style')), 'background:green'), 'A grid of linked cards does not outvote the button.');
 $check(!isset($sample('a{background:blue;color:white;padding:2px 5px}')['button']), 'Small tags are not a clear button.');
-$states = $readStyles($paint . 'a:not(:hover){color:pink}a:hover{background-image:url(pic.svg)}a:focus-visible{color:gold}@media(width <= 600px){a{color:orange}}', '<a href="/">Go</a>');
-$check(in_array(':focus-visible', array_column($states['button'], 'state'), true) && !preg_match('/orange|pink|url\(/', implode(';', array_column($states['button'], 'style'))), 'Keep supported states and leave out relative images and range conditions.');
+$states = $readStyles($paint . 'a:focus-visible{color:gold}', '<a href="/">Go</a>');
+$check(in_array(':focus-visible', array_column($states['button'], 'state'), true), 'Keep supported states.');
+foreach (array('a:not(:hover){color:pink}', 'a:hover{background-image:url(pic.svg)}', '@media(width <= 600px){a{color:orange}}', 'a{background:url(pic.svg)}') as $rule) {
+    $check(!isset($readStyles($paint . $rule, '<a href="/">Go</a>')['button']), 'An uncertain button does not fall back to a weaker rule.');
+}
+$near = $sample(':root{--face:Arial}main{--face:Georgia;background-image:url(photo.jpg)}h1{font-family:var(--face)}');
+$check('font-family:Georgia' === $near['title'][0]['style'], 'Keep an independent declaration in the same rule.');
+$check(!isset($sample(':root{--base:Arial;--face:var(--base)}main{--base:Georgia}h1{font-family:var(--face)}')['title']), 'An inherited alias cannot be resolved at its use site.');
+$check(!isset($sample(':root{--face:Arial}main{--face:url(photo.jpg)}h1{font-family:var(--face)}')['title']), 'An unreadable variable does not expose an ancestor value.');
+$many = array('site.css' => str_repeat('.other{color:red}', 300) . 'h1{font-weight:300}');
+for ($i = 0; $i < 12; ++$i) {
+    $many[0 === $i ? 'index.html' : $i . '.html'] = '<html><head><link rel="stylesheet" href="site.css"></head><body><h1>Page ' . $i . '</h1>' . str_repeat('<p>Text</p>', 350) . '</body></html>';
+}
+$ordinary = (new OriginalHtmlSite())->compile($many, array('asset_base' => '/a/'));
+$check(isset($ordinary['looks']['title']) && !in_array('original_html_style_limit', array_column($ordinary['diagnostics'], 'code'), true), 'A shared stylesheet fits across twelve pages.');
+$many['last.html'] = '<html><head><style>' . str_repeat('.other{color:red}', 9000) . '</style></head><body>' . str_repeat('<p>Text</p>', 1000) . '</body></html>';
+$limited = (new OriginalHtmlSite())->compile($many, array('asset_base' => '/a/'));
+$check(isset($limited['looks']['title']) && in_array('original_html_style_limit', array_column($limited['diagnostics'], 'code'), true), 'At the limit, report the stop and keep earlier readings.');
 $plain = $readStyles('h1{font-family:"{Example}"}', '<h1>Title</h1><h2 style="font-family:&quot;A&lt;B&quot;">More</h2>');
 $check(array() === $plain, 'Leave out values that are not plain declarations.');
+foreach (array('Test[', 'Test(', '&quot;Test', 'Test/*', 'Test\\') as $value) {
+    $check(!isset($readStyles('h1{font-family:serif}', '<h1 style="font-family:' . $value . '">Title</h1>')['title']), 'Leave out values that are not plain declarations.');
+}
 echo "Original HTML site contract passed.\n";

@@ -113,13 +113,22 @@ final class OriginalHtmlSite
         foreach ($inlineStyles as $name => $style) $written[$name] = (new EditorStylesheet($photoSelectors))->convert($style);
 
         // Reading optional styles must not prevent the host from importing the pages.
-        try {
-            $reader = new DesignLooks();
-            foreach ($pages as $file => $html) $reader->add($file, $html, self::stylesheets($html, $file, $files, $addresses));
-            $looks = $reader->looks();
-        } catch (\Throwable) {
-            $looks = array();
+        $reader = new DesignLooks();
+        foreach ($pages as $file => $html) {
+            try {
+                $reader->add($file, $html, self::stylesheets($html, $file, $files, $addresses));
+            } catch (\Throwable $error) {
+                $limited = $error instanceof \LengthException;
+                $diagnostics[] = array(
+                    'code' => $limited ? 'original_html_style_limit' : 'original_html_style_unreadable',
+                    'severity' => 'warning',
+                    'source_path' => $file,
+                    'message' => $limited ? 'Style analysis reached its limit. Earlier readings were kept.' : 'Optional styles could not be read for this page.',
+                );
+                if ($limited) break;
+            }
         }
+        $looks = $reader->looks();
 
         $builder->reportParts();
         $parts = array();

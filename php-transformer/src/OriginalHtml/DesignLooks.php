@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Css\DeclarationCascade;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
@@ -47,17 +48,23 @@ final class DesignLooks
 
     /** @var array<string,array{list<Row>,array<string,string>}> */
     private array $cascade = array();
-    private int $selectors = 0;
-    private int $remaining = CssAnalysisLimits::MAX_SCANNED_SELECTORS * 64;
+    private const UNKNOWN = "\0";
+    /** @var array<string,true> */
+    private array $seen = array();
+    private int $remaining = CssAnalysisLimits::MAX_SCANNED_SELECTORS * 512;
 
     /** Take in a page, the home page first. @param string $css Its stylesheets, in the page's order. */
     public function add(string $file, string $html, string $css): void
     {
-        if (strlen($css) > CssAnalysisLimits::MAX_STYLESHEET_BYTES || !preg_match('//u', $css)) throw new \UnexpectedValueException();
+        if (strlen($css) > CssAnalysisLimits::MAX_STYLESHEET_BYTES) throw new \LengthException();
+        if (!preg_match('//u', $css)) throw new \UnexpectedValueException();
+        $sheet = hash('xxh128', $css);
+        $page = $sheet . hash('xxh128', $html);
+        if (isset($this->seen[$page])) return;
+        $this->seen[$page] = true;
         $document = HtmlSerialization::parseDocument($html);
         $body = $document->getElementsByTagName('body')->item(0);
         if (null === $body || '' === trim($css)) return;
-        $sheet = hash('xxh128', $css);
         $this->sheets[$sheet] ??= $this->rules($css);
         $this->remaining -= count($this->sheets[$sheet]) * ($document->getElementsByTagName('*')->length);
         if ($this->remaining < 0) throw new \LengthException();
@@ -65,18 +72,23 @@ final class DesignLooks
         $this->variables = $this->properties($body, $sheet);
 
         foreach ($body->getElementsByTagName('*') as $element) {
-            $tag = strtolower($element->tagName);
-            $chrome = self::isChrome($element);
-            $type = strtolower($element->getAttribute('type'));
-            if (preg_match('/^h[1-3]$/', $tag) && !$chrome && '' !== trim($element->textContent)) {
-                $this->note('h1' === $tag ? 'title' : 'heading', $file, false, $this->heading($element, $sheet));
-            }
-            if ('a' === $tag || 'button' === $tag || ('input' === $tag && 'submit' === $type)) {
-                if ('' !== trim($element->textContent . $element->getAttribute('value')) && !$element->hasAttribute('aria-expanded')) $this->note('button', $file, $chrome, $this->look('button', $element, $sheet));
-            } elseif ('textarea' === $tag || ('input' === $tag && in_array($type, array('', 'text', 'email', 'tel', 'url', 'search', 'number'), true))) {
-                $this->note('field', $file, $chrome, $this->look('field', $element, $sheet));
-            } elseif ($element->hasChildNodes()) {
-                $this->note('width', $file, $chrome, $this->look('width', $element, $sheet));
+            try {
+                $tag = strtolower($element->tagName);
+                $chrome = self::isChrome($element);
+                $type = strtolower($element->getAttribute('type'));
+                if (preg_match('/^h[1-3]$/', $tag) && !$chrome && '' !== trim($element->textContent)) {
+                    $this->note('h1' === $tag ? 'title' : 'heading', $file, false, $this->heading($element, $sheet));
+                }
+                if ('a' === $tag || 'button' === $tag || ('input' === $tag && 'submit' === $type)) {
+                    if ('' !== trim($element->textContent . $element->getAttribute('value')) && !$element->hasAttribute('aria-expanded')) $this->note('button', $file, $chrome, $this->look('button', $element, $sheet));
+                } elseif ('textarea' === $tag || ('input' === $tag && in_array($type, array('', 'text', 'email', 'tel', 'url', 'search', 'number'), true))) {
+                    $this->note('field', $file, $chrome, $this->look('field', $element, $sheet));
+                } elseif ($element->hasChildNodes()) {
+                    $this->note('width', $file, $chrome, $this->look('width', $element, $sheet));
+                }
+            } catch (\DomainException) {
+                // An uncertain declaration must not expose a weaker style.
+                continue;
             }
         }
     }
@@ -166,7 +178,7 @@ final class DesignLooks
         $fill = $this->value($base['background-color'] ?? $base['background'] ?? '');
         $padding = self::sides($base, 'padding');
         if ('' === $fill || preg_match('/^(?:none|transparent|inherit|initial|unset|0)\b|url\(|^rgba\([^)]*,\s*0\)/i', $fill) || !isset($base['color'])
-            || null === $padding || !($this->pixels($padding[0]) > 0) || !$this->isKnown($rows)) return null;
+            || null === $padding || !($this->pixels($padding[0]) > 0) || !$this->isKnown($rows, $element, $sheet)) return null;
         $isLink = 'a' === strtolower($element->tagName);
         if ($isLink) {
             foreach ($element->getElementsByTagName('*') as $child) {
@@ -185,7 +197,7 @@ final class DesignLooks
         list($rows, $base) = $this->reaching($element, $sheet, self::FIELD);
         $hasBorder = array() !== preg_grep('/^border(?!.*radius)/', array_keys($base));
         $fill = $base['background-color'] ?? $base['background'] ?? '';
-        if (!$hasBorder || str_contains($fill, 'url(') || !$this->isKnown($rows)) return null;
+        if (!$hasBorder || str_contains($fill, 'url(') || !$this->isKnown($rows, $element, $sheet)) return null;
 
         return array(array('media' => '', 'state' => '', 'style' => 'border-radius:0' . ('' === $fill ? '' : ';color:fieldtext')), ...$rows);
     }
@@ -222,7 +234,7 @@ final class DesignLooks
                 break;
             }
         }
-        if (!$this->isKnown($rows) || (null === $padding && '' === $width)) return null;
+        if (!$this->isKnown($rows, $element, $sheet) || (null === $padding && '' === $width)) return null;
         $flat = array();
         foreach ($rows as $row) {
             $style = array();
@@ -257,13 +269,22 @@ final class DesignLooks
             if (array() !== $declarations && CssSelectorMatcher::matches($element, $rule['selector'], true)['matches']) $found[] = array('declarations' => $declarations, 'important' => false) + $rule;
         }
         usort($found, static fn(array $a, array $b): int => $a['order'] === $b['order'] ? 0 : (DeclarationCascade::wins($a, $b) ? 1 : -1));
-        $inline = array_filter(self::declarations($element->getAttribute('style')), static fn(string $name): bool => 1 === preg_match($properties, $name), ARRAY_FILTER_USE_KEY);
+        $style = $element->getAttribute('style');
+        if (!self::complete($style)) throw new \DomainException();
+        $inline = array_filter(self::declarations($style), static fn(string $name): bool => 1 === preg_match($properties, $name), ARRAY_FILTER_USE_KEY);
         if (array() !== $inline) $found[] = array('media' => '', 'state' => '', 'declarations' => $inline);
 
         $rows = $base = $held = array();
         foreach ($found as $rule) {
             $style = array();
             foreach ($rule['declarations'] as $name => $value) {
+                if (self::UNKNOWN === $value) {
+                    if ('/^--/' !== $properties) throw new \DomainException();
+                    $base[$name] = self::UNKNOWN;
+                    $held[$name] = true;
+                    continue;
+                }
+                if (self::UNKNOWN === ($base[$name] ?? null)) continue;
                 $style[] = ('height' === $name ? 'min-height' : $name) . ':' . $value;
                 if ('' !== $rule['state'] || ('' !== $rule['media'] && !self::isWide($rule['media']))) continue;
                 $isImportant = str_ends_with($value, '!important');
@@ -283,17 +304,21 @@ final class DesignLooks
     /** @return list<array{selector:array<string,mixed>,state:string,media:string,declarations:array<string,string>,layer:?int,specificity:array{int,int,int},order:int}> */
     private function rules(string $css): array
     {
+        if (CssSyntaxScanner::closedAtEnd($css) !== $css) throw new \UnexpectedValueException();
         $rules = array();
+        $selectors = 0;
         $flat = \Automattic\BlocksEngine\PhpTransformer\Css\CssNestingFlattener::flatten($css);
         $layers = array_flip((new AuthorCascadeLayerOrder())->names($flat));
-        (new CssStylesheetTransformer())->visitStyleRules($flat, function (string $prelude, string $body, array $conditions) use (&$rules, $layers): void {
+        (new CssStylesheetTransformer())->visitStyleRules($flat, static function (string $prelude, string $body, array $conditions) use (&$rules, $layers, &$selectors): void {
+            $uncertain = false;
             $media = '';
             $layer = null;
             foreach ($conditions as $condition) {
                 if (preg_match('/^@layer\s*(.*)$/is', trim($condition), $match)) {
                     $layer = $layers[trim($match[1])] ?? 0;
                 } elseif (preg_match('/^@media\s*(.+)$/is', trim($condition), $match)) {
-                    if (false !== strpbrk($match[1], '{}<') || !MediaCondition::targetsScreen($match[1])) return;
+                    if (!MediaCondition::targetsScreen($match[1])) return;
+                    if (false !== strpbrk($match[1], '{}<')) $uncertain = true;
                     $media = '' === $media ? trim($match[1]) : MediaCondition::combine($media, trim($match[1]));
                     if (null === $media) return;
                 } else {
@@ -303,8 +328,10 @@ final class DesignLooks
             $declarations = self::declarations($body);
             if (array() === $declarations) return;
             foreach (CssValueSplitter::splitTopLevel($prelude, array(',')) as $selector) {
-                if (++$this->selectors > CssAnalysisLimits::MAX_SCANNED_SELECTORS) throw new \LengthException();
+                if (++$selectors > CssAnalysisLimits::MAX_SCANNED_SELECTORS) throw new \LengthException();
                 $selector = trim($selector);
+                $selector = (string) preg_replace('/:not\(\s*:(?:hover|active|focus|focus-visible|visited)\s*\)/i', '', $selector, -1, $negated);
+                if ('' === $selector) $selector = '*';
                 $focus = str_ends_with($selector, ':focus-visible');
                 if ($focus) $selector = substr($selector, 0, -14);
                 $parsed = CssSelectorMatcher::parse($selector);
@@ -315,7 +342,7 @@ final class DesignLooks
                 if (preg_match('/:(?:hover|focus|active|visited)\b/i', $host) || str_contains($state, 'visited')) continue;
                 if ($focus) $state .= ':focus-visible';
                 $weight = CssSelectorMatcher::specificityCounts($parsed);
-                $rules[] = array('selector' => $parsed, 'state' => $state, 'media' => $media, 'declarations' => $declarations, 'layer' => $layer, 'specificity' => array($weight['ids'], $weight['classes'], $weight['types']), 'order' => count($rules));
+                $rules[] = array('selector' => $parsed, 'state' => $state, 'media' => $media, 'declarations' => $uncertain || $negated ? array_fill_keys(array_keys($declarations), self::UNKNOWN) : $declarations, 'layer' => $layer, 'specificity' => array($weight['ids'], $weight['classes'], $weight['types']), 'order' => count($rules));
             }
         });
 
@@ -325,11 +352,34 @@ final class DesignLooks
     /** @return array<string,string> */
     private static function declarations(string $css): array
     {
-        if (false !== strpbrk($css, '{}<') || preg_match('/url\s*\(/i', $css)) return array();
         $declarations = array();
-        foreach (CssRuleAnalyzer::declarationList($css) as $one) $declarations[$one['name']] = $one['value'] . (($one['important'] ?? false) ? '!important' : '');
+        foreach (CssRuleAnalyzer::declarationList($css) as $one) {
+            $value = $one['value'];
+            if (!self::plain($value) || (str_starts_with($one['name'], '--') && str_contains($value, 'var('))) {
+                $declarations[$one['name']] = self::UNKNOWN;
+            } elseif (($declarations[$one['name']] ?? '') !== self::UNKNOWN) {
+                $declarations[$one['name']] = $value . (($one['important'] ?? false) ? '!important' : '');
+            }
+        }
 
         return $declarations;
+    }
+
+    private static function plain(string $value): bool
+    {
+        if (false !== strpbrk($value, '{}<') || preg_match('/url\s*\(/i', $value)) return false;
+        return self::complete($value);
+    }
+
+    private static function complete(string $value): bool
+    {
+        if (str_ends_with(rtrim($value), '\\')) return false;
+        $state = CssSyntaxScanner::state();
+        for ($i = 0, $length = strlen($value); $i < $length;) {
+            $i = CssSyntaxScanner::consume($value, $i, $state) ?? $i + 1;
+        }
+
+        return CssSyntaxScanner::isComplete($state);
     }
 
     /** Custom properties inherit from the nearest declaring ancestor. @return array<string,string> */
@@ -345,12 +395,20 @@ final class DesignLooks
     }
 
     /** Whether every variable of the rules is there on any page. @param list<Row> $rows */
-    private function isKnown(array $rows): bool
+    private function isKnown(array $rows, DOMElement $element, string $sheet): bool
     {
         $css = implode(';', array_column($rows, 'style'));
         preg_match_all('/(?<![\w-])(--[\w-]+)\s*:/', $css, $set);
         preg_match_all('/var\(\s*(--[\w-]+)\s*([,)])/', $css, $used, PREG_SET_ORDER);
-        foreach ($used as $one) if (',' !== $one[2] && !isset($this->variables[$one[1]]) && !in_array($one[1], $set[1], true)) return false;
+        if (array() === $used) return true;
+        $local = $this->properties($element, $sheet);
+        foreach ($used as $one) {
+            $name = $one[1];
+            if (self::UNKNOWN === ($local[$name] ?? null)) return false;
+            if (in_array($name, $set[1], true)) continue;
+            if (($local[$name] ?? null) !== ($this->variables[$name] ?? null)) return false;
+            if (',' !== $one[2] && !isset($this->variables[$name])) return false;
+        }
 
         return true;
     }
@@ -360,6 +418,8 @@ final class DesignLooks
     {
         $variables ??= $this->variables;
         for ($turn = 0; $turn < 5 && str_contains($value, 'var('); ++$turn) $value = (string) preg_replace_callback('/var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/', fn(array $match): string => $variables[$match[1]] ?? trim($match[2] ?? $match[0]), $value);
+
+        if (str_contains($value, self::UNKNOWN)) throw new \DomainException();
 
         return trim($value);
     }
