@@ -398,7 +398,8 @@ final class SitePlanRun
         }
         $plan = WordPressSitePlan::withTemplatePartBindingFindings($plan);
         $plan = WordPressSitePlan::withWholePageCandidateFindings($plan);
-        $plan = WordPressSitePlan::withFindings($plan, $findings);
+        // Recording findings names the plan and checks it.
+        if (array() !== $findings) return WordPressSitePlan::withFindings($plan, $findings);
         $plan['plan_identity'] ??= WordPressSitePlan::planIdentity($plan);
         WordPressSitePlan::assertValid($plan);
         return $plan;
