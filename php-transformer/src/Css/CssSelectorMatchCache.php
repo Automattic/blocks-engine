@@ -696,14 +696,15 @@ final class CssSelectorMatchCache
             ++$this->ancestorRejections;
             return self::RESULTS[1];
         }
-        if (null !== $subject && $this->subjectOnlySelectors[$selectorId]) {
+        $subjectOnly = $this->subjectOnlySelectors[$selectorId] ??= CssSelectorMatcher::dependsOnlyOnSubject($selector);
+        if (null !== $subject && $subjectOnly) {
             $elementId = $this->matchElementIds['local:' . $subject] ??= count($this->matchElementIds);
-        } elseif (null !== $ancestry && ! $this->subjectOnlySelectors[$selectorId] && $this->ancestorOnlySelectors[$selectorId]) {
+        } elseif (null !== $ancestry && ! $subjectOnly && ( $this->ancestorOnlySelectors[$selectorId] ??= CssSelectorMatcher::dependsOnlyOnAncestors($selector) )) {
             $elementId = $this->matchElementIds['ancestry:' . $ancestry] ??= count($this->matchElementIds);
         } elseif (null !== $inputs) {
             // Positional results must never enter the cross-document cache.
             return $inputs->matches($element, $selectorText, $selector, $accountForPseudoStateSuffix);
-        } elseif ($this->subjectOnlySelectors[$selectorId]) {
+        } elseif ($subjectOnly) {
             ++$this->subjectMatchLookups;
             $elementId = $this->readSubjectId ??= $this->subjectElementId($element, $this->readKey);
         } else {
@@ -1013,8 +1014,6 @@ final class CssSelectorMatchCache
             }
         }
         $selectorId = count($this->selectorIds) + count($this->suffixSelectorIds);
-        $this->subjectOnlySelectors[$selectorId] = CssSelectorMatcher::dependsOnlyOnSubject($selector);
-        $this->ancestorOnlySelectors[$selectorId] = CssSelectorMatcher::dependsOnlyOnAncestors($selector);
         if ( ($selector['supported'] ?? false) && ($accountForPseudoStateSuffix || null === ($selector['pseudo_state_suffix_span'] ?? null)) ) {
             $required = CssSelectorMatcher::requiredSubjectAttribute($selector);
             if ( null !== $required ) {
