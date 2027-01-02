@@ -253,6 +253,7 @@ final class AuthorStyleAnalysis
 
     /** Whole-site subject evidence, never stylesheet inventory. */
     public ?\Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner $siteSelectorPruner = null;
+    public ?RuntimeWrittenTokens $hookWrites = null;
     /**
      * Analysis consumers can prune unreachable arms without changing authored
      * provenance or the raw assets used for materialization.
@@ -661,6 +662,7 @@ final class AuthorStyleAnalysis
     public function isToggledClass(string $class): bool
     {
         if ( isset($this->sourceClasses[$class]) ) return false;
+        if ($this->hookWrites?->writesAnyOf(array('classes' => array($class), 'attributes' => array()))) return true;
         if ( null === $this->hasDisclosureControl ) {
             $this->hasDisclosureControl = false;
             foreach ( $this->sourceElements as $element ) {

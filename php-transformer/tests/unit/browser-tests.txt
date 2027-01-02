@@ -100,3 +100,4 @@ image-inline-viewport-height
 accordion-presentation
 accordion-open-state
 dialog-menu-scrolls
+last-line-break

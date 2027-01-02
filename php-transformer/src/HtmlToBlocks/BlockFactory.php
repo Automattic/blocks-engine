@@ -862,8 +862,8 @@ final class BlockFactory
         $tagName = $attrs['tagName'] ?? null;
         // Keep the inline tag only for script slots. Ordinary span wrappers
         // still need the original normalization (including in drawn controls).
-        if ( 'span' === $tagName && true === ($attrs['metadata'][self::SCRIPT_HOOK_INLINE_SLOT] ?? false) ) {
-            return 'span';
+        if ( in_array($tagName, array('span', 'small'), true) && true === ($attrs['metadata'][self::SCRIPT_HOOK_INLINE_SLOT] ?? false) ) {
+            return $tagName;
         }
         return is_string($tagName) && in_array($tagName, self::GROUP_TAG_NAMES, true) ? $tagName : 'div';
     }

@@ -1393,7 +1393,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $sourceBody = $document->getElementsByTagName('body')->item(0);
         if ($sourceBody instanceof DOMElement) $this->wrapperCoalescer->keepSharedPageFrame(Support\SharedPageFrame::elements($sourceBody, ArrayField::array($options, 'shared_page_frame')));
         $scriptHooks = $this->scriptHooks = $sourceBody instanceof DOMElement && is_string($options['script_hooks'] ?? null)
-            ? new Diagnostics\ScriptHookEvidence($sourceBody, $options['script_hooks'])
+            ? new Diagnostics\ScriptHookEvidence($sourceBody, $options['script_hooks'], implode("\n", array_column($this->stylesheetAnalysisComposer->authorStylesheetAssetsFromOptions($options), 'content')) . "\n" . $this->stylesheetAnalysisComposer->combinedAuthorStylesheet($html, $staticCss), !empty($options['script_hook_preserve_dialog_content']))
             : null;
         $hookAnchors = array();
         // Read capture node identity into the evidence and remove the carrier
@@ -1891,7 +1891,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( null !== $itemRun ) {
                 $blocks[] = $this->createBlock('core/paragraph', array(
                     'className' => self::SYNTHETIC_PARAGRAPH_CLASS,
-                    'content'   => implode('<br>', array_map($this->runtime->escapeHtml(...), $itemRun['texts'])),
+                    'content'   => Style\LastLineBreak::withoutIn(implode('<br>', array_map($this->runtime->escapeHtml(...), $itemRun['texts']))),
                 ));
                 $lineIndex = null;
                 $itemRunEnd = $itemRun['last'] === $child ? null : $itemRun['last'];

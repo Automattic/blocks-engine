@@ -177,7 +177,7 @@ final class RuleMatchSelectorCompilation
             }
         }
         $all = $this->bindDocument($html);
-        $this->runtime = RuntimeWrittenTokens::fromScripts($this->scripts($html, $options), $all);
+        $this->runtime = RuntimeWrittenTokens::fromScripts($this->scripts($html, $options), $all, is_string($options['script_hooks'] ?? null) ? $options['script_hooks'] : null);
         foreach ($rules as $rule) $this->indexRule($rule);
         foreach ($this->index as $entry) {
             $start = preg_replace_callback('/\.(-?[A-Za-z_][\w-]*)/', fn (array $class): string => $this->runtime->writesAnyOf(array('classes' => array($class[1]), 'attributes' => array())) ? '' : $class[0], $entry['matched']) ?? $entry['matched'];

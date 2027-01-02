@@ -47,7 +47,7 @@ final class HiddenShellSubtrees
     private ?string $scripts = null;
 
     /** @param array<int,array<string,mixed>> $assets */
-    public function __construct(private array $assets, private readonly ShellRuntimeBindings $bindings)
+    public function __construct(private array $assets, private readonly ShellRuntimeBindings $bindings, private readonly array $styleScripts = array())
     {
     }
 
@@ -467,7 +467,7 @@ final class HiddenShellSubtrees
      */
     private function scriptText(array $pages): string
     {
-        $text = array();
+        $text = $this->styleScripts;
         foreach ($this->assets as $asset) if ('js' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null)) $text[] = $asset['content'];
         foreach ($pages as $page) {
             preg_match_all('/<script\b[^>]*>.*?<\/script>|\son[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\')/is', (string) $page['canonical_block_markup'], $found);
