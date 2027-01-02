@@ -258,6 +258,15 @@ final class ListStructure
                 $content->removeChild($nestedList);
             }
 
+            // Core List Item wraps its editable text in one box in the canvas.
+            // Multiple element children that participate in the item's layout
+            // need separate block carriers rather than one RichText value. A
+            // text node is not a separate carrier: splitting it out would
+            // manufacture a paragraph and change the authored structure.
+            if ( $this->laysOutChildren($child) && $this->hasMultipleElementChildren($content) ) {
+                return true;
+            }
+
             $hasInlineImages = $this->flowsImagesWithText($child, $content);
             foreach ( $content->getElementsByTagName('*') as $descendant ) {
                 if ( ! $descendant instanceof DOMElement ) {
@@ -310,6 +319,18 @@ final class ListStructure
         }
 
         return true;
+    }
+
+    private function hasMultipleElementChildren(DOMElement $item): bool
+    {
+        $count = 0;
+        foreach ( $item->childNodes as $child ) {
+            if ( $child instanceof DOMElement && ++$count > 1 ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Whether the author makes the item a flex, grid or other container at any viewport. */

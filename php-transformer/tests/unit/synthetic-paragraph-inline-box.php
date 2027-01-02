@@ -44,7 +44,12 @@ $tracklist = ( new HtmlTransformer() )->transform(
 )->toArray();
 $tracklistMarkup = (string) ( $tracklist['serialized_blocks'] ?? '' );
 $tracklistCss = $css($tracklist);
-$assert(str_contains($tracklistMarkup, '<p class="track-title ' . $synthetic . '">Kindling</p>'), 'a text-only flex-item span is retagged as a synthetic paragraph carrying its class', $tracklistMarkup);
+$tracklistDom = new DOMDocument();
+$tracklistDom->loadHTML($tracklistMarkup);
+$trackTitles = ( new DOMXPath($tracklistDom) )->query('//li/p[text()="Kindling"]');
+$trackTitle = $trackTitles->item(0);
+$trackTitleClasses = $trackTitle instanceof DOMElement ? explode(' ', $trackTitle->getAttribute('class')) : array();
+$assert(1 === $trackTitles->length && in_array('track-title', $trackTitleClasses, true) && in_array($synthetic, $trackTitleClasses, true), 'a text-only flex-item span is retagged as a synthetic paragraph carrying its class', $tracklistMarkup);
 $assert(str_contains($tracklistCss, $inlineRule), 'a synthetic paragraph gets an inline box that a flex parent blockifies like the source span');
 $assert(! str_contains($tracklistCss, ':where(p.' . $synthetic . ':not(.' . $sourceBox . ')){display:contents}'), 'a synthetic paragraph is not boxless, so min-width/flex and editor focus apply to it');
 $assert(str_contains($tracklistCss, $anchorRule), 'layout-owning anchor carriers remain transparent');
