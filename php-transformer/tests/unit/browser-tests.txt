@@ -10,3 +10,4 @@ decorative-line-phone-size
 picture-own-size-and-crop
 inline-control-box
 navigation-source-panel-list-display
+navigation-capture-breakpoint
