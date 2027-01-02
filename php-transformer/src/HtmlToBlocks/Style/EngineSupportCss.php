@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InertCanvasLowe
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RowlessTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ElementConversionPrelude;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackEmitter;
@@ -361,7 +362,7 @@ final class EngineSupportCss
             // The converse of a layer fill image: a later positioned layer
             // paints over the whole fill image. It keeps its place and lets
             // clicks through to the image where it holds nothing itself.
-            $parts[] = self::clickThroughLayer(':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS . '~.block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_COVERING_LAYER_CLASS);
+            $parts[] = CoveringImageLayerCss::CLICK_THROUGH;
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS) ) {
             // Core positions every canvas block, so the blocks beside a float
@@ -413,7 +414,10 @@ final class EngineSupportCss
             // The blocks over an image-only backdrop let clicks through to its
             // image where they hold nothing themselves.
             $backdrop = '.' . SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS;
-            $parts[] = self::clickThroughToImage('>' . $backdrop);
+            $parts[] = self::clickThroughToImage('>' . $backdrop)
+                // Keep a negative-z backdrop above the editor's outer canvas
+                // surface, just as it sits above the page's canvas surface.
+                . ':root .editor-styles-wrapper:has(' . $backdrop . '){isolation:isolate}';
         }
         if ( str_contains($serializedBlocks, RichTextElementConverter::EMPTY_SOURCE_PARAGRAPH_CLASS) ) {
             // Saved, an empty source text block is an empty element with no line
@@ -1358,6 +1362,15 @@ final class EngineSupportCss
     }
 
     /**
+     * Excludes content inside an editable rich text (the editor renders each
+     * RichText as a `contenteditable` element) from the editor device island
+     * rules. `:not()` with a complex argument adds the argument's specificity
+     * (0,1,0), and the block itself, the `contenteditable` element,
+     * still matches.
+     */
+    private const OUTSIDE_RICH_TEXT = ':not([contenteditable] *)';
+
+    /**
      * Mirrors the capture device visibility sheet for native blocks carrying
      * the class form of its markers. Without a selection the capture shows its
      * default document, which the capture contract defines as desktop.
@@ -1366,9 +1379,50 @@ final class EngineSupportCss
      */
     public function deviceVisibilityCss(string $serializedBlocks): array
     {
+        $editorVariants = array();
+        foreach (array(CaptureEvidence::DESKTOP_ONLY_CLASS, CaptureEvidence::MOBILE_ONLY_CLASS) as $class) {
+            if (str_contains($serializedBlocks, $class)) {
+                $editorVariants[$class] = ':root .editor-styles-wrapper .' . $class . self::OUTSIDE_RICH_TEXT;
+            }
+        }
+        // Captured device islands remain separate editable content. Their
+        // viewport visibility sheet belongs to the front end: hiding an island
+        // in the editor makes its native blocks impossible to select or replace.
+        // A device run inside a block's rich text (a `<mark>` carrying one
+        // device's wording, a device-only line break) is not an island: its
+        // block is selectable either way. Exposing it as a block would break
+        // the text into extra lines, grow the block past its source box, and
+        // lay it over neighbouring layers, so rich text keeps the front-end
+        // visibility in the editor too.
+        $editorCss = '';
+        if (array() !== $editorVariants) {
+            // Device copies often share absolute source coordinates. Once both
+            // are exposed, they must occupy separate editor flow boxes, rather
+            // than covering each other's block selection targets. Ancestor
+            // tracks and out-of-flow media wrappers must expand too; otherwise
+            // the second variant overflows underneath the next editable group.
+            // Use normal block flow for those editor ancestors: retained grid
+            // placement and flex tracks can still overlap the expanded copies,
+            // even with auto heights. The front-end layout stays source-owned.
+            // A source size container (`container-type:size`) ignores its
+            // contents when sizing, so its auto height stays 0 and the
+            // expanded copies overflow beneath the following content: drop
+            // the containment in the editor so those heights take effect.
+            // Both variants share one rule per target: this sheet ships on
+            // every route, so a repeated declaration block is page weight.
+            $list = static fn (string $suffix): string => implode(',', array_map(static fn (string $selector): string => $selector . $suffix, $editorVariants));
+            $ancestors = implode(',', array_map(static fn (string $class): string => ':root .editor-styles-wrapper .wp-block-group:has(.' . $class . self::OUTSIDE_RICH_TEXT . ')', array_keys($editorVariants)));
+            $editorCss = $list('') . '{display:block!important;position:relative!important;inset:auto!important;height:auto!important;min-height:0!important;transform:none!important;container-type:normal!important}'
+                . $list(' figure.wp-block-image') . '{display:block!important;position:relative!important;inset:auto!important;height:auto!important}'
+                . $list(' img') . '{position:static!important;width:auto!important;height:auto!important;max-width:100%!important}'
+                . $ancestors . '{display:block!important;height:auto!important;min-height:0!important;max-height:none!important;aspect-ratio:auto!important;grid-template-rows:none!important;grid-auto-rows:auto!important;position:relative!important;inset:auto!important;overflow:visible!important;container-type:normal!important}';
+        }
+        $editorRules = '' !== $editorCss
+            ? array(new CascadeRule(CascadeLayer::BLOCK_RENDER_REPAIR, $editorCss))
+            : array();
         $prefixes = implode('|', array_map(static fn (string $prefix): string => preg_quote($prefix, '/'), array(EngineMarker::DEVICE_ONLY_CLASS_PREFIX, EngineMarker::DEVICE_HIDE_CLASS_PREFIX, EngineMarker::DEVICE_DISCLOSURE_CLASS_PREFIX)));
         if (! preg_match_all('/(?<![\\w-])(' . $prefixes . ')([a-z][a-z0-9_-]{0,63})(?![\\w-])/', $serializedBlocks, $matches, PREG_SET_ORDER)) {
-            return array();
+            return $editorRules;
         }
         $selected = CaptureEvidence::SELECTED_DOCUMENT;
         $selectors = array();
@@ -1403,7 +1457,7 @@ final class EngineSupportCss
             sort($unfolded);
             $rules[] = new CascadeRule(CascadeLayer::BLOCK_RENDER_REPAIR, implode(',', $unfolded) . '{display:contents!important}');
         }
-        return $rules;
+        return array_merge($editorRules, $rules);
     }
 
     public function socialLinkCss(string $serializedBlocks): array
@@ -1676,7 +1730,7 @@ final class EngineSupportCss
      */
     private static function clickThroughToImage(string $imagePath): string
     {
-        $box = ':root .editor-styles-wrapper .block-editor-block-list__layout:has(' . $imagePath . ')';
+        $box = ':root .editor-styles-wrapper :is(.block-editor-block-list__layout,.wp-block-group):has(' . $imagePath . ')';
         return self::clickThroughLayer($box);
     }
 
@@ -1684,6 +1738,6 @@ final class EngineSupportCss
     private static function clickThroughLayer(string $layer): string
     {
         return $layer . ',' . $layer . ' .block-editor-block-list__block.block-editor-block-list__layout:not(.has-background,.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_PANEL_CLASS . '){pointer-events:none}'
-            . $layer . ' :is(.block-list-appender,[contenteditable],a,button,input,select,textarea,img){pointer-events:auto}';
+            . $layer . ' :is(.block-list-appender,[contenteditable],.wp-block-heading,a,button,input,select,textarea,figure.wp-block-image,img){pointer-events:auto}';
     }
 }

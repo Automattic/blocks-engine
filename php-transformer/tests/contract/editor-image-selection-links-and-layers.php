@@ -88,7 +88,5 @@ foreach (ThemeBootstrap::documentStylesheets($plan, 'index.html') as $row) {
     if ('frontend' !== $row['stylesheet_target']) $editor .= $content;
     if ('editor' !== $row['stylesheet_target']) $frontend .= $content;
 }
-$layer = ':root .editor-styles-wrapper figure.blocks-engine-covered-fill-image~.block-editor-block-list__block.blocks-engine-image-covering-layer';
-$assert(str_contains($editor, $layer . ',') && str_contains($editor, '{pointer-events:none}'), 'The covering layer has an editor-only click-through selector.');
-$assert(!str_contains($editor, $layer . '{position:'), 'The editor does not reposition the covering layer.');
+$assert(1 === preg_match('/\.editor-styles-wrapper [^{}]*\.blocks-engine-image-covering-layer[^{}]*\{pointer-events:none\}/', $editor), 'The covering layer has a canvas-scoped click-through selector.');
 $assert(!str_contains($frontend, 'blocks-engine-covered-fill-image'), 'The front end keeps the captured layer over the image.');

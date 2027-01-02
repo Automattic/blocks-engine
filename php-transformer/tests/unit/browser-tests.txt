@@ -9,3 +9,5 @@ kept-tag-item
 decorative-line-phone-size
 picture-own-size-and-crop
 editor-layer-parity
+device-image-editor-selection
+device-image-editor-size-container

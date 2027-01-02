@@ -4,6 +4,9 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\EditorCanvasStylesheets;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PlanWrites;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 
 // A photo card fills its box with an image, tints it with a full inset layer,
@@ -42,10 +45,25 @@ foreach (ThemeBootstrap::documentStylesheets($plan, 'index.html') as $row) {
     if ('frontend' !== $row['stylesheet_target']) $editor .= $content;
     if ('editor' !== $row['stylesheet_target']) $frontend .= $content;
 }
-preg_match_all('/([^{}]*figure\.blocks-engine-covered-fill-image[^{}]*)\{([^}]*)\}/', $editor, $rules, PREG_SET_ORDER);
+preg_match_all('/([^{}]*\.blocks-engine-image-covering-layer[^{}]*)\{([^}]*)\}/', $editor, $rules, PREG_SET_ORDER);
 $assert(array() !== $rules, 'The editor stylesheet handles hit testing for the covering layer.');
 foreach ($rules as [, $selectors, $body]) {
     $assert(in_array($body, array('pointer-events:none', 'pointer-events:auto'), true), 'The covering rule does not change layout.');
     $assert(!str_contains($selectors, '~.device') && !str_contains($selectors, '~.badge'), 'Other positioned siblings are not targeted.');
 }
 $assert(!str_contains($frontend, 'blocks-engine-covered-fill-image'), 'The front end keeps every layer over the image.');
+
+// Below the extraction threshold a published support sheet retains its exact
+// bytes, but the canvas receives a replacement with no in-flow override.
+$target = 'assets/css/short-support.css';
+$shared = '.visual{position:relative}';
+$assets = EditorCanvasStylesheets::split(array(array(
+    'kind' => 'css', 'source' => 'engine-support', 'source_path' => $target,
+    'target_path' => $target, 'stylesheet_target' => 'both', 'token' => 'asset-short-support',
+    'content' => $shared . CoveringImageLayerCss::CLICK_THROUGH,
+)));
+$published = $shared . CoveringImageLayerCss::PUBLISHED_BYTES;
+$assert(1 === count($assets) && $published === $assets[0]['content'], 'A short canvas rule does not change the shared stylesheet bytes.');
+$delivery = EditorCanvasStylesheets::withContentCopies($assets, array(PlanWrites::inline('theme_asset', $target, $published, $target)), array());
+$assert($published === $delivery['writes'][0]['payload']['data'], 'The original write is byte-identical.');
+$assert(($shared . CoveringImageLayerCss::CLICK_THROUGH) === ($delivery['copies'][0]['content'] ?? null), 'The replacement editor sheet contains click-through, not the flow reset.');

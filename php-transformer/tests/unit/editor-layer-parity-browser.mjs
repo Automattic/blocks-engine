@@ -35,7 +35,7 @@ const text = ['paragraph', { className: 'words', content: 'Editable words' }];
 const foreground = group('foreground', text);
 const cases = [
     ['positioned fill host', [group('layer', image('photo ' + fill + ' blocks-engine-layer-fill-image')), foreground]],
-    ['important fill position', [image('photo ' + fill + ' blocks-engine-important-position-fill-image'), foreground], '.stage>figure{position:absolute!important}'],
+    ['important fill position', [image('photo ' + fill + ' blocks-engine-important-position-fill-image'), foreground], '.stage>figure{position:absolute!important}.stage .photo img{pointer-events:none}'],
     ['behind later content', [image('photo blocks-engine-behind-content-image'), foreground], '.stage .photo{z-index:-1}'],
     ['covering layer', [image('photo blocks-engine-covered-fill-image'), group('foreground ' + cover, text,
         ['buttons', { className: 'controls' }, [['button', { text: 'Action', url: '#action' }]]],
@@ -44,7 +44,9 @@ const cases = [
     ['image-only backdrop', [group('layer ' + backdrop, group('media', image('photo'))), foreground]],
     ['size container', [group('layer ' + backdrop, group('media', image('photo'))), foreground], '.media{container-type:size;overflow:clip}'],
     ['scroll effect and negative margin', [group('layer ' + backdrop, group('media', image('photo'))), foreground], '.media{height:340px;margin-top:-40px}.stage .photo{position:sticky;top:0;transform:translateY(24px)}'],
-    ['overlapping device images', [group('layer ' + backdrop, image('photo data-blocks-engine-capture-mobile-only', 'Phone'), image('photo data-blocks-engine-capture-desktop-only')), foreground], '', 'Phone'],
+    // Two overlapping pictures within the same device layout, not separate
+    // captured device islands (which intentionally keep their editor rules).
+    ['overlapping images within a device', [group('layer ' + backdrop, image('photo lower-photo', 'Covered photo'), image('photo')), foreground], '@media(min-width:500px){.stage .lower-photo{z-index:-1}}', 'Covered photo'],
 ];
 const fixtureCss = `
 body{margin:0;font:16px/24px sans-serif}
@@ -100,13 +102,15 @@ export async function runLayers(names = cases.map(([name]) => name)) {
         };
         const replaceImage = async imageBlock => {
             const replace = page.locator('#toolbar').getByRole('button', { name: 'Replace' });
-            await replace.press('Enter');
+            await replace.click();
             const field = page.locator('.block-editor-media-flow__url-input input');
             const edit = page.locator('.block-editor-media-flow__url-input').getByRole('button', { name: /edit/i });
-            await edit.press('Enter');
+            await edit.click();
             await field.fill('http://editor.test/replaced.svg');
             await field.press('Enter');
             await imageBlock.locator('img[src$="replaced.svg"]').waitFor();
+            await page.keyboard.press('Escape');
+            await page.locator('.block-editor-media-flow__url-input').waitFor({ state: 'hidden' });
         };
         for (const [name, children, extra = '', covered] of cases.filter(([name]) => names.includes(name))) {
             const markup = await page.evaluate(tree => {
@@ -115,6 +119,7 @@ export async function runLayers(names = cases.map(([name]) => name)) {
             }, group('stage', ...children));
             const support = engine(markup);
             await published.setContent(`<style>${frontend}${support}${fixtureCss}${extra}</style>${markup}`);
+            await page.bringToFront();
             await page.evaluate(({ markup, css }) => {
                 const { createElement: h, createRoot, useState } = wp.element;
                 const { BlockEditorProvider, BlockCanvas, BlockToolbar, __experimentalListView: ListView } = wp.blockEditor;
@@ -136,22 +141,32 @@ export async function runLayers(names = cases.map(([name]) => name)) {
                 const { x, y, width, height } = node.getBoundingClientRect();
                 return [x - stage.x, y - stage.y, width, height];
             });
-            for (const selector of ['img[alt="Backdrop"]', '.words', ...(covered ? [`img[alt="${covered}"]`] : [])]) {
+            for (const selector of ['figure:has(img[alt="Backdrop"])', 'img[alt="Backdrop"]', '.words', ...(covered ? [`img[alt="${covered}"]`] : [])]) {
                 const expected = await geometry(published.locator(selector));
                 const actual = await geometry(canvas.locator(selector));
                 assert.ok(expected[2] && expected[3] && actual.every((value, i) => Math.abs(value - expected[i]) <= 1), `${name} ${selector}: canvas ${actual}, page ${expected}`);
             }
             const photo = canvas.locator('[data-type="core/image"]').filter({ has: canvas.getByAltText('Backdrop') });
+            if (covered) {
+                const upper = await geometry(canvas.getByAltText('Backdrop'));
+                const lower = await geometry(canvas.getByAltText(covered));
+                assert.deepEqual(upper, lower, `${name}: the upper image covers the entire lower image`);
+                assert.ok(await canvas.getByAltText(covered).evaluate(node => {
+                    const { x, y } = node.getBoundingClientRect();
+                    return node.ownerDocument.elementFromPoint(x + 15, y + 80)?.getAttribute('alt') === 'Backdrop';
+                }), `${name}: the upper image still intercepts a click over the lower one`);
+            }
             await canvas.getByAltText('Backdrop').click({ position: { x: 15, y: 80 } });
             await selected(photo, `${name}: exposed photo selects its image block`);
-            const editTarget = covered ? canvas.locator('[data-type="core/image"]').filter({ has: canvas.getByAltText(covered) }) : photo;
+            await replaceImage(photo);
             if (covered) {
+                const editTarget = canvas.locator('[data-type="core/image"]').filter({ has: canvas.getByAltText(covered) });
                 const editId = await editTarget.getAttribute('data-block');
                 const row = page.locator(`#list [data-block="${editId}"]`);
-                await row.locator('.block-editor-list-view-block-select-button').press('Enter');
+                await row.locator('.block-editor-list-view-block-select-button').click();
                 await selected(editTarget, `${name}: covered image is selectable from List View`);
+                await replaceImage(editTarget);
             }
-            await replaceImage(editTarget);
             if (name === 'covering layer') {
                 const input = canvas.locator('input.field');
                 await input.click();
@@ -176,6 +191,8 @@ export async function runLayers(names = cases.map(([name]) => name)) {
                 assert.ok(linkText);
                 await page.mouse.click(linkText.x + linkText.width / 2, linkText.y + linkText.height / 2);
                 await selected(link, 'clicking over the link selects its editable paragraph');
+                await page.keyboard.type('!');
+                assert.match(await link.textContent(), /!/);
                 await page.keyboard.press('Escape');
             }
             const paragraph = canvas.locator('.words');
