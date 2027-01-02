@@ -250,16 +250,17 @@ final class CssSelectorMatcher
         $suffix = null;
         $lastCompound = count($tokens['compounds']) - 1;
         foreach ( $tokens['compounds'] as $index => $compound ) {
-            $parsed = self::parseCompound($compound, $tokens['compound_spans'][ $index ]['start'], $index === $lastCompound);
+            $parsed = self::sharedCompound($compound, $index === $lastCompound);
             if ( null === $parsed ) {
                 return self::unsupported('unsupported-selector');
             }
+            $start = $tokens['compound_spans'][ $index ]['start'];
             $compounds[] = $parsed['compound'];
             if ( null !== $parsed['type_span'] ) {
-                $typeSpans[] = array_merge($parsed['type_span'], array( 'compound' => $index ));
+                $typeSpans[] = array( 'start' => $start + $parsed['type_span']['start'], 'end' => $start + $parsed['type_span']['end'], 'name' => $parsed['type_span']['name'], 'compound' => $index );
             }
             if ( null !== $parsed['suffix'] ) {
-                $suffix = $parsed['suffix'];
+                $suffix = array( 'start' => $start + $parsed['suffix']['start'], 'end' => $start + $parsed['suffix']['end'] );
             }
         }
         if ( in_array('||', $tokens['combinators'], true) ) {
@@ -973,8 +974,35 @@ final class CssSelectorMatcher
         return $parsed;
     }
 
+    /**
+     * Compounds read before, by text. Selectors repeat a few of them (a route
+     * gate, a block class) and so do their functional arguments; selectors
+     * that share one also share its parsed arrays.
+     *
+     * @var array<string, array{compound: array<string, mixed>, suffix: array{start: int, end: int}|null, type_span: array{start: int, end: int, name: string}|null}|null>
+     */
+    private static array $compounds = array();
+    private static int $compoundBytes = 0;
+    private const COMPOUND_BYTE_BUDGET = 262144;
+
+    /** @return array{compound: array<string, mixed>, suffix: array{start: int, end: int}|null, type_span: array{start: int, end: int, name: string}|null}|null Spans count from the start of the compound. */
+    private static function sharedCompound(string $source, bool $isRightmost): ?array
+    {
+        $key = ($isRightmost ? '>' : ' ') . $source;
+        if ( array_key_exists($key, self::$compounds) ) {
+            return self::$compounds[$key];
+        }
+        $parsed = self::parseCompound($source, $isRightmost);
+        self::$compoundBytes += strlen($key);
+        if ( self::$compoundBytes > self::COMPOUND_BYTE_BUDGET ) {
+            self::$compounds = array();
+            self::$compoundBytes = strlen($key);
+        }
+        return self::$compounds[$key] = $parsed;
+    }
+
     /** @return array{compound: array<string, mixed>, suffix: array{start: int, end: int}|null, type_span: array{start: int, end: int, name: string}|null}|null */
-    private static function parseCompound(string $source, int $sourceStart, bool $isRightmost): ?array
+    private static function parseCompound(string $source, bool $isRightmost): ?array
     {
         $compound = array( 'type' => null, 'universal' => false, 'classes' => array(), 'ids' => array(), 'attributes' => array(), 'not' => array(), 'any' => array(), 'nth_child' => null, 'first_child' => false, 'last_child' => false, 'root' => false, 'resting_state_negations' => 0, 'zero_specificity' => array( 'types' => 0, 'classes' => 0, 'ids' => 0, 'attributes' => 0 ) );
         $offset = 0;
@@ -1073,8 +1101,8 @@ final class CssSelectorMatcher
                     // suffix, not a source-only predicate. Projection must put
                     // it back on the lowered control alongside hover/focus.
                     if ( $isRightmost && ':disabled' === strtolower($argument) ) {
-                        $suffix ??= array('start' => $sourceStart + $start, 'end' => $sourceStart + $closing + 1);
-                        $suffix['end'] = $sourceStart + $closing + 1;
+                        $suffix ??= array('start' => $start, 'end' => $closing + 1);
+                        $suffix['end'] = $closing + 1;
                         $offset = $closing + 1;
                         $hasSimple = true;
                         continue;
@@ -1174,9 +1202,9 @@ final class CssSelectorMatcher
                     return null;
                 }
                 if ( null === $suffix ) {
-                    $suffix = array( 'start' => $sourceStart + $start, 'end' => $sourceStart + $offset );
+                    $suffix = array( 'start' => $start, 'end' => $offset );
                 } else {
-                    $suffix['end'] = $sourceStart + $offset;
+                    $suffix['end'] = $offset;
                 }
                 continue;
             }
@@ -1222,7 +1250,7 @@ final class CssSelectorMatcher
                 return null;
             }
             $compound['type'] = $name;
-            $typeSpan = array( 'start' => $sourceStart + $start, 'end' => $sourceStart + $offset, 'name' => $name );
+            $typeSpan = array( 'start' => $start, 'end' => $offset, 'name' => $name );
             $hasSimple = true;
         }
 
