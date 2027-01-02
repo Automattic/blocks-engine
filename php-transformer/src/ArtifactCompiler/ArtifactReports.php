@@ -507,7 +507,7 @@ final class ArtifactReports
         foreach ( $assets as $asset ) {
             $path = (string) ($asset['path'] ?? '');
             $payload = is_string($asset['visual_payload'] ?? null) ? $asset['visual_payload'] : (is_string($asset['content_base64'] ?? null) ? $asset['content_base64'] : (string) ($asset['content'] ?? ''));
-            $assetPayloadsByPath[$path][hash('sha256', $payload)] = true;
+            $assetPayloadsByPath[$path][$payload] = true;
         }
         $titleCounts = array();
         foreach ( $artifact['files'] as $file ) {
@@ -556,12 +556,11 @@ final class ArtifactReports
                     }
                     $generatedAssetPath = (string) ($generatedAsset['path'] ?? '');
                     $payload = is_string($generatedAsset['visual_payload'] ?? null) ? $generatedAsset['visual_payload'] : (is_string($generatedAsset['content_base64'] ?? null) ? $generatedAsset['content_base64'] : (string) ($generatedAsset['content'] ?? ''));
-                    $payloadHash = hash('sha256', $payload);
-                    if ( isset($assetPayloadsByPath[$generatedAssetPath][$payloadHash]) ) {
+                    if ( isset($assetPayloadsByPath[$generatedAssetPath][$payload]) ) {
                         continue;
                     }
                     $assets[] = $generatedAsset;
-                    $assetPayloadsByPath[$generatedAssetPath][$payloadHash] = true;
+                    $assetPayloadsByPath[$generatedAssetPath][$payload] = true;
                 }
             }
             $blockMarkup = (string) ($compiledBlocks['serialized_blocks'] ?? '');

@@ -76,7 +76,7 @@ final class CssFontAnalysisCache
     {
         $key = '';
         foreach ( $stylesheets as $stylesheet ) {
-            $key .= hash('sha256', $stylesheet) . "\0";
+            $key .= hash('xxh128', $stylesheet) . "\0";
         }
 
         return $key;

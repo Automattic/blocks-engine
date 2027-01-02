@@ -78,12 +78,15 @@ final class WordPressSitePlan
         return self::planIdentity($plan)['hash'];
     }
 
-    /** @return array<string,mixed> */
-    public function fromResult(TransformerResult|array $result): array
+    /**
+     * @param list<array<string,mixed>> $findings Non-fatal findings the caller already measured, recorded as {@see withFindings()} does.
+     * @return array<string,mixed>
+     */
+    public function fromResult(TransformerResult|array $result, array $findings = array()): array
     {
         $data = $result instanceof TransformerResult ? $result->toArray() : $result;
         TransformerResult::assertCanonicalEnvelope($data);
-        return $this->fromCompilerInput($data, WordPressSitePlanInput::fromCompilerResult($data, $data['source_reports']['conversion_report']['core_html_fallback_evidence'] ?? array()));
+        return $this->fromCompilerInput($data, WordPressSitePlanInput::fromCompilerResult($data, $data['source_reports']['conversion_report']['core_html_fallback_evidence'] ?? array()), $findings);
     }
 
     /**
@@ -101,11 +104,12 @@ final class WordPressSitePlan
     /**
      * @internal Explicit compiler-to-plan boundary used by fromResult() and fromCompilerResult().
      * @param array<string,mixed> $data
+     * @param list<array<string,mixed>> $findings
      * @return array<string,mixed>
      */
-    public function fromCompilerInput(array $data, WordPressSitePlanInput $input): array
+    public function fromCompilerInput(array $data, WordPressSitePlanInput $input, array $findings = array()): array
     {
-        return SitePlanRun::plan($data, $input, $this->strictMissingMedia, $this->timer);
+        return SitePlanRun::plan($data, $input, $this->strictMissingMedia, $this->timer, $findings);
     }
 
     /**

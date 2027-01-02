@@ -50,7 +50,7 @@ final class CompiledAssets
             $reference = self::payloadReference($asset['payload_reference'] ?? null);
             if (null !== $reference && !self::referenceBackedBinary($asset)) throw new InvalidArgumentException('WordPress site plan payload references are limited to non-SVG binary assets.');
             $transportHash = is_string($asset['content_base64'] ?? null) ? WordPressSitePlan::contentHash($asset['content_base64']) : null;
-            $contentHash = $reference['sha256'] ?? WordPressSitePlan::contentHash($payload);
+            $contentHash = $reference['sha256'] ?? $transportHash ?? WordPressSitePlan::contentHash($payload);
             $priorReferences = array();
             if (isset($rowByTarget[strtolower($target)])) [$target, $priorReferences] = self::collidingTarget($rows, $rowByTarget, $target, (string) $asset['path'], $contentHash, $recordFinding);
             $rows[] = array_filter(array('source_path' => $asset['path'], 'target_path' => $target, 'token' => 'asset-' . substr(hash('sha256', $target), 0, 16), 'source' => WordPressSitePlan::value($asset, 'source'), 'source_role' => WordPressSitePlan::value($asset, 'source_role'), 'pipeline_sanitized' => $asset['pipeline_sanitized'] ?? null, 'kind' => WordPressSitePlan::value($asset, 'kind'), 'role' => WordPressSitePlan::value($asset, 'role'), 'stylesheet_placement' => WordPressSitePlan::value($asset, 'stylesheet_placement'), 'stylesheet_target' => 'css' === ($asset['kind'] ?? '') ? (WordPressSitePlan::value($asset, 'stylesheet_target') ?? 'both') : null, 'intent' => WordPressSitePlan::value($asset, 'intent'), 'mime_type' => WordPressSitePlan::value($asset, 'mime_type'), 'media' => WordPressSitePlan::value($asset, 'media'), 'placement' => WordPressSitePlan::value($asset, 'placement'), 'defer' => !empty($asset['defer']) ? true : null, 'async' => !empty($asset['async']) ? true : null, 'selector' => WordPressSitePlan::value($asset, 'selector'), 'references' => is_array($asset['references'] ?? null) || array() !== $priorReferences ? self::mergedReferences($priorReferences, ArrayField::array($asset, 'references')) : null, 'bytes' => (int) ($asset['bytes'] ?? 0), 'hash' => WordPressSitePlan::value($asset, 'hash'), 'content' => $assetContent, 'content_base64' => $asset['content_base64'] ?? null, 'payload_reference' => $reference, 'raw_sha256' => $reference['sha256'] ?? ($asset['raw_sha256'] ?? null), 'transport_sha256' => $transportHash, 'binary' => ! empty($asset['binary']), 'compilation' => is_array($asset['compilation'] ?? null) ? $asset['compilation'] : null, 'stylesheet_link_position' => is_int($asset['stylesheet_link_position'] ?? null) ? $asset['stylesheet_link_position'] : null, 'reconciliation_identity' => WordPressSitePlan::identity('asset', $asset['path'], $target), 'content_hash' => $contentHash), static fn(mixed $value): bool => null !== $value);
@@ -145,7 +145,7 @@ final class CompiledAssets
         $asset['content'] = $content;
         $asset['bytes'] = strlen($content);
         $asset['content_hash'] = WordPressSitePlan::contentHash($content);
-        if (array_key_exists('hash', $asset)) $asset['hash'] = WordPressSitePlan::contentHash($content);
+        if (array_key_exists('hash', $asset)) $asset['hash'] = $asset['content_hash'];
         unset($asset['content_base64'], $asset['transport_sha256']);
         return $asset;
     }

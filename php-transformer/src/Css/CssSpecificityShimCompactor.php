@@ -111,8 +111,9 @@ final class CssSpecificityShimCompactor
                 continue;
             }
             if ('"' === $character || "'" === $character || '|' === $character) return null;
-            $compound .= $character;
-            ++$offset;
+            $run = 1 + strcspn($arm, "([ \t\n\r\f>+~\"'|", $offset + 1);
+            $compound .= substr($arm, $offset, $run);
+            $offset += $run;
         }
         if ('' !== $compound) {
             $compacted = self::compound($compound, $weightless);

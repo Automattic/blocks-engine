@@ -34,7 +34,7 @@ final class CssValueSplitter
      */
     public static function splitTopLevel(string $input, array $delimiters): array
     {
-        return CssRuleTreeCache::memo('values:' . serialize($delimiters), $input, static fn (): array => self::splitTopLevelUncached($input, $delimiters));
+        return CssRuleTreeCache::memo('values:' . implode('', $delimiters), $input, static fn (): array => self::splitTopLevelUncached($input, $delimiters));
     }
 
     private static function splitTopLevelUncached(string $input, array $delimiters): array
@@ -77,10 +77,18 @@ final class CssValueSplitter
      */
     private static function split(string $input, array $delimiters, bool $splitWhitespace): array
     {
+        $length = strlen($input);
+        // Without quotes, escapes, comments and functions every delimiter is at top level.
+        if ( $length === strcspn($input, "\\\"'/()") ) {
+            if ( $splitWhitespace ) {
+                return preg_split('/[ \t\n\r\0\x0B]+/', $input, -1, PREG_SPLIT_NO_EMPTY) ?: array();
+            }
+            return array() === $delimiters ? array($input) : explode($delimiters[0], str_replace($delimiters, $delimiters[0], $input));
+        }
+        $comments = str_contains($input, '/*');
         $parts  = array();
         $buffer = '';
         $state  = CssSyntaxScanner::state();
-        $length = strlen($input);
         $stops  = $splitWhitespace ? " \t\n\r\0\x0B" : implode('', $delimiters);
 
         for ( $offset = 0; $offset < $length; ) {
@@ -90,6 +98,12 @@ final class CssValueSplitter
                     $buffer .= substr($input, $offset, $end - $offset);
                 }
                 $offset = $end;
+                continue;
+            }
+            // Square brackets do not shield a delimiter, and a comment in a group is still replaced.
+            if ( ! $comments && str_contains('("\'', $input[$offset]) && self::outsideGroups($state) && null !== ( $close = CssSyntaxScanner::wholeGroupEnd($input, $offset) ) ) {
+                $buffer .= substr($input, $offset, $close + 1 - $offset);
+                $offset = $close + 1;
                 continue;
             }
             $wasComment = $state['comment'];

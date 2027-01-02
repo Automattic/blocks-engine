@@ -34,13 +34,34 @@ final class WordPressSitePlanComposer
         $runtimeIslandPackage = ArrayField::array($sourceReports, 'runtime_island_package');
         $fallbackEvidence = ArrayField::array($sourceReports, 'core_html_fallback_evidence');
         $identityFailures = DocumentIdentity::compiledSiteFailures($compiledSite);
+        $dependencyMisses = array();
+        if (null !== $runtimeParity) {
+            $sourceReports['runtime_dependency_parity'] = $runtimeParity();
+            // A runtime target missing from the emitted markup costs that one
+            // block its runtime behavior. The block keeps its static markup and
+            // the rest of the site plan stays usable, so it is reported, not fatal.
+            foreach ($sourceReports['runtime_dependency_parity']['findings'] ?? array() as $finding) {
+                if ('runtime_dependency_target_missing' !== ($finding['code'] ?? '') || 'telemetry' === ($finding['script_kind'] ?? '')) continue;
+                $dependencyMisses[] = array_filter(array(
+                    'code' => 'runtime_dependency_target_missing',
+                    'severity' => 'warning',
+                    'message' => (string) $finding['message'],
+                    'source' => ArtifactCompiler::class,
+                    'unit' => 'block',
+                    'source_path' => $finding['source_path'] ?? null,
+                    'selector' => $finding['selector'] ?? null,
+                    'script_path' => $finding['script_path'] ?? null,
+                    'reason_code' => $finding['reason_code'] ?? null,
+                ), static fn(mixed $value): bool => null !== $value && '' !== $value);
+            }
+        }
         $wordpressSitePlan = null;
         // Editability failures retain a failed-quality plan as review evidence;
         // all other failures have no materializable source identity or site plan.
         if ( array() === $identityFailures && ( 'failed' !== $status || 'failed' === ($editabilityPolicy['status'] ?? null) ) ) {
             try {
                 $timer?->start('compose.from_compiler_input');
-                $wordpressSitePlan = ( new WordPressSitePlan(false, $timer) )->fromResult($envelope);
+                $wordpressSitePlan = ( new WordPressSitePlan(false, $timer) )->fromResult($envelope, $dependencyMisses);
                 $timer?->start('compose.result_composition');
                 $editabilityReport = (new EditabilityReport())->withTemplateSurfaceSelection($editabilityReport, $wordpressSitePlan['templates']);
                 $editabilityReport = (new EditabilityReport())->withDesignSystem($editabilityReport, is_array($wordpressSitePlan['theme']['design_system'] ?? null) ? $wordpressSitePlan['theme']['design_system'] : array());
@@ -59,29 +80,7 @@ final class WordPressSitePlanComposer
                     : ArtifactDiagnostics::make('wordpress_site_plan_not_self_contained', 'error', $exception->getMessage());
             }
         }
-        if (null !== $runtimeParity) {
-            $sourceReports['runtime_dependency_parity'] = $runtimeParity();
-            // A runtime target missing from the emitted markup costs that one
-            // block its runtime behavior. The block keeps its static markup and
-            // the rest of the site plan stays usable, so it is reported, not fatal.
-            $dependencyMisses = array();
-            foreach ($sourceReports['runtime_dependency_parity']['findings'] ?? array() as $finding) {
-                if ('runtime_dependency_target_missing' !== ($finding['code'] ?? '') || 'telemetry' === ($finding['script_kind'] ?? '')) continue;
-                $dependencyMisses[] = array_filter(array(
-                    'code' => 'runtime_dependency_target_missing',
-                    'severity' => 'warning',
-                    'message' => (string) $finding['message'],
-                    'source' => ArtifactCompiler::class,
-                    'unit' => 'block',
-                    'source_path' => $finding['source_path'] ?? null,
-                    'selector' => $finding['selector'] ?? null,
-                    'script_path' => $finding['script_path'] ?? null,
-                    'reason_code' => $finding['reason_code'] ?? null,
-                ), static fn(mixed $value): bool => null !== $value && '' !== $value);
-            }
-            array_push($diagnostics, ...$dependencyMisses);
-            if (null !== $wordpressSitePlan) $wordpressSitePlan = WordPressSitePlan::withFindings($wordpressSitePlan, $dependencyMisses);
-        }
+        array_push($diagnostics, ...$dependencyMisses);
         if ( null !== $wordpressSitePlan ) {
             $fontMaterialization = $wordpressSitePlan['theme']['font_materialization'] ?? array();
             if (is_array($fontMaterialization) && array() !== $fontMaterialization) {
