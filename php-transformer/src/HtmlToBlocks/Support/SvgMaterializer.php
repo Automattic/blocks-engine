@@ -657,9 +657,10 @@ final class SvgMaterializer implements SvgElementMaterializer
         $geometryClass = '';
         if ( $richTextImage || $preserveInlineGeometry || $preserveBlockDisplay || $fillsContainingBlockWidth ) {
             $imageDisplay = $preserveBlockDisplay ? 'block' : ('' === $sourceDisplay ? 'inline' : $sourceDisplay);
-            // A drawing its stylesheet takes out of the flow carries
-            // the authored position and width on its figure, and the image
-            // fills that figure: the width must not apply a second time.
+            // A drawing its stylesheet takes out of the flow is placed by its
+            // figure, which has to have the authored width too. An author rule
+            // that states the width alone addresses the image, which only
+            // fills the figure: the width must not apply a second time.
             $figureOwnsWidth = ! $richTextImage && ! $fillsContainingBlockWidth && array() === $dimensions
                 && in_array(CssValueInspector::declared($presentation, 'position'), array( 'absolute', 'fixed' ), true)
                 && null !== $this->svgPercentageWidth(trim((string) ($presentation['width'] ?? '')))
@@ -667,7 +668,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             $mediaBox = '';
             foreach ( array( 'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio' ) as $property ) {
                 if ( isset($presentation[$property]) && '' !== trim((string) $presentation[$property]) ) {
-                    $mediaBox .= ';' . $property . ':' . ( $figureOwnsWidth && 'width' === $property ? '100%' : trim((string) $presentation[$property]) );
+                    $mediaBox .= ';' . $property . ':' . ( $figureOwnsWidth && 'width' === $property ? '100%!important' : trim((string) $presentation[$property]) );
                 }
             }
             if ( $fillsContainingBlockWidth ) {
@@ -705,6 +706,9 @@ final class SvgMaterializer implements SvgElementMaterializer
             if ( $richTextImage && array() === $dimensions ) {
                 $conditionedBox = array_merge($conditionedBox, $this->deviceBoxRules($element, $inheritedBox));
             }
+            if ( $figureOwnsWidth ) {
+                $conditionedBox = array_merge($conditionedBox, str_replace('.{carrier}{', '.wp-block-image.{carrier}{', $this->mediaConditionedBoxRules($element, '', array( 'width' ))));
+            }
             $conditionedBox = array_merge($conditionedBox, $this->conditionedUnpaintedRules($element, $richTextImage ? '' : '>img'));
             $conditionedItemDisplay = $preserveInlineGeometry && ! $richTextImage && $parent instanceof DOMElement
                 ? $this->mediaConditionedItemDisplay($parent, $imageDisplay)
@@ -733,7 +737,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 || null !== $this->svgPercentageWidth((string) ($dimensions['width'] ?? ''))
                 || null !== $this->svgPercentageWidth(trim((string) ($presentation['width'] ?? '')))
             );
-            $figureWidthRule = $figureFillsContainer ? '{width:100%}' : '';
+            $figureWidthRule = $figureFillsContainer ? '{width:100%}' : ( $figureOwnsWidth ? '{width:' . trim((string) $presentation['width']) . '}' : '' );
             // A block-display flex or grid item image (`svg{display:block}`)
             // loses the support rule's resting `max-width:none` the same way
             // a standalone one does. The SVG's own max-width is read only from
