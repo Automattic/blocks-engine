@@ -34,9 +34,10 @@ final class DeclarativeProseColumns
      * normal flow centers through a fixed `width`, which no `max-width` states.
      * `text` is a digest of all the text a column holds. `measure` is a
      * fallback for a character-capped paragraph whose font determines its
-     * width; it preserves the cap in CSS rather than guessing glyph metrics.
+     * width; it preserves the cap and its inline start in CSS rather than
+     * guessing glyph metrics, even if other paragraphs resolve to pixel boxes.
      *
-     * @return array{centered:float|null,measure:list<array{viewport:int,left:float,right:float,cap:string,font_size:string}>,columns:list<array{viewport:int,left:float,width:float,text:string,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
+     * @return array{centered:float|null,measure:list<array{viewport:int,left:float,right:float,cap:string,font_size:string,rtl:bool}>,columns:list<array{viewport:int,left:float,width:float,text:string,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
      */
     public static function collect(DOMElement $body, StyleResolver $resolver): array
     {
@@ -100,9 +101,9 @@ final class DeclarativeProseColumns
                 ) {
                     $max = $length($cap);
                     if (null === $max) {
-                        if ('p' === $tag && !$inGrid && !$flexItem && !$rtl && !$fixed && null === $authored && 'auto' !== $ml && !isset($measures[$viewport])) {
+                        if ('p' === $tag && !$inGrid && !$flexItem && !$fixed && null === $authored && 'auto' !== $ml && 'auto' !== $mr && !isset($measures[$viewport])) {
                             $start = $left + ($length($ml) ?? 0);
-                            $measure = self::characterMeasure($element, $body, $resolver, $viewport, $start, $width, $cap, $s, $titles);
+                            $measure = self::characterMeasure($element, $body, $resolver, $viewport, $start, $width, $cap, $s, $rtl, $titles);
                             if (null !== $measure) $measures[$viewport] = $measure + array('element' => $element);
                         }
                         return;
@@ -119,7 +120,7 @@ final class DeclarativeProseColumns
                     $opposite = $length($s['right'] ?? 'auto');
                     $left += null !== $offset && !($rtl && null !== $opposite) ? $offset : -($opposite ?? 0);
                 }
-                $padding = preg_split('/\s+/', trim($s['padding'] ?? '0'));
+                $padding = CssValueSplitter::splitTopLevelWhitespace(trim($s['padding'] ?? '0')) ?: array('0');
                 $pl = $length($s['padding-left'] ?? ($padding[3] ?? $padding[1] ?? $padding[0])) ?? 0;
                 $pr = $length($s['padding-right'] ?? ($padding[1] ?? $padding[0])) ?? 0;
                 $left += $pl;
@@ -187,14 +188,15 @@ final class DeclarativeProseColumns
         $positioned = array_filter($columns, static fn(array $column): bool => ($column['grid'] && !$column['fixed']) || abs($column['left'] - ($column['viewport'] - $column['left'] - $column['width'])) > 1);
         $measure = array();
         if (isset($measures[390], $measures[1440]) && $measures[390]['element']->isSameNode($measures[1440]['element'])
-            && $measures[390]['cap'] === $measures[1440]['cap'] && $measures[390]['font_size'] === $measures[1440]['font_size']) {
+            && $measures[390]['cap'] === $measures[1440]['cap'] && $measures[390]['font_size'] === $measures[1440]['font_size']
+            && $measures[390]['rtl'] === $measures[1440]['rtl']) {
             foreach ($measures as $box) $measure[] = array_diff_key($box, array('element' => true));
         }
         if (array() === $positioned) {
             $widest = end($columns);
             return array('columns' => array(), 'candidates' => $candidates, 'measure' => $measure, 'centered' => false !== $widest && $widest['fixed'] ? $widest['width'] : null);
         }
-        return array('columns' => array_map(static fn(array $column): array => array_diff_key($column, array('grid' => true, 'fixed' => true)), $columns), 'candidates' => $candidates, 'measure' => array(), 'centered' => null);
+        return array('columns' => array_map(static fn(array $column): array => array_diff_key($column, array('grid' => true, 'fixed' => true)), $columns), 'candidates' => $candidates, 'measure' => $measure, 'centered' => null);
     }
 
     /**
@@ -203,9 +205,9 @@ final class DeclarativeProseColumns
      *
      * @param array<string,string> $styles
      * @param \SplObjectStorage<DOMElement, ?string> $titles
-     * @return array{viewport:int,left:float,right:float,cap:string,font_size:string}|null
+     * @return array{viewport:int,left:float,right:float,cap:string,font_size:string,rtl:bool}|null
      */
-    private static function characterMeasure(DOMElement $element, DOMElement $body, StyleResolver $resolver, int $viewport, float $left, float $available, string $cap, array $styles, \SplObjectStorage $titles): ?array
+    private static function characterMeasure(DOMElement $element, DOMElement $body, StyleResolver $resolver, int $viewport, float $left, float $available, string $cap, array $styles, bool $rtl, \SplObjectStorage $titles): ?array
     {
         if (!preg_match('/^(?:\d+|\d*\.\d+)ch$/D', $cap) || (float) $cap <= 0 || $available <= 0 || $left < 0
             || !in_array($styles['display'] ?? '', array('', 'block'), true) || 'relative' === ($styles['position'] ?? '')
@@ -218,7 +220,7 @@ final class DeclarativeProseColumns
         foreach (array('font-family', 'font-weight', 'font-style', 'font-stretch') as $property) {
             if ($resolver->typography()->resolvedInheritedTypographyValue($element, $property) !== $resolver->typography()->resolvedInheritedTypographyValue($body, $property)) return null;
         }
-        return array('viewport' => $viewport, 'left' => round($left, 3), 'right' => round(max(0, $right), 3), 'cap' => $cap, 'font_size' => $fontSize);
+        return array('viewport' => $viewport, 'left' => round($left, 3), 'right' => round(max(0, $right), 3), 'cap' => $cap, 'font_size' => $fontSize, 'rtl' => $rtl);
     }
 
     /** The length of the body text an element shows at a viewport, outside page chrome. */
