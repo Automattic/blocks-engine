@@ -120,39 +120,15 @@ final class CssSelectorMatcher
 		if ( array_key_exists($selector, self::$parsed) ) {
 			return self::$parsed[$selector];
 		}
-		if ( isset(self::$packed[$selector]) ) {
-			$parsed = unserialize(self::$packed[$selector], array( 'allowed_classes' => false ));
-			if ( $cache ) self::retainParse($selector, $parsed, strlen(self::$packed[$selector]));
-			return $parsed;
-		}
 		++self::$parses;
+		$read = self::$compoundTextRead;
 		$parsed = self::withinNestingLimit($selector) ? self::parseUncached($selector) : self::unsupported('selector-limit');
 		// Callers that retain their own match data need not also populate
 		// the shared cache with a second representation of it.
-		if ( ! $cache ) {
+		$bytes = strlen($selector) + self::COMPOUND_WEIGHT * (self::$compoundTextRead - $read);
+		if ( ! $cache || $bytes > self::PARSE_CACHE_BYTE_BUDGET ) {
 			return $parsed;
 		}
-		$packed = serialize($parsed);
-		$bytes = strlen($packed);
-		if ( $bytes > self::PARSE_CACHE_BYTE_BUDGET ) {
-			return $parsed;
-		}
-		if ( self::$packedTotal + $bytes > self::PACKED_PARSE_BYTE_BUDGET ) {
-			foreach ( self::$packed as $oldest => $text ) {
-				if ( self::$packedTotal + $bytes <= intdiv(self::PACKED_PARSE_BYTE_BUDGET, 8) * 7 ) break;
-				unset(self::$packed[$oldest]);
-				self::$packedTotal -= strlen($text);
-			}
-		}
-		self::$packed[$selector] = $packed;
-		self::$packedTotal += $bytes;
-		self::retainParse($selector, $parsed, $bytes);
-		return $parsed;
-	}
-
-	/** @param array<string, mixed> $parsed */
-	private static function retainParse(string $selector, array $parsed, int $bytes): void
-	{
 		// Past either bound, drop the oldest entries instead of freezing the
 		// cache. Dropping while iterating copies the table once, so an eighth
 		// goes at a time rather than one parse per insert.
@@ -163,9 +139,9 @@ final class CssSelectorMatcher
 				self::$parsedTotal -= $size;
 			}
 		}
-		self::$parsed[$selector] = $parsed;
 		self::$parsedBytes[$selector] = $bytes;
 		self::$parsedTotal += $bytes;
+		return self::$parsed[$selector] = $parsed;
 	}
 
     /**
@@ -174,7 +150,7 @@ final class CssSelectorMatcher
      * @var array<string, array<string, mixed>>
      */
     private static array $parsed = array();
-    /** @var array<string, int> Serialized size of each cached parse. */
+    /** @var array<string, int> What each cached parse added to the heap. */
     private static array $parsedBytes = array();
     private static int $parsedTotal = 0;
     private const PARSE_CACHE_ENTRY_BUDGET = 10000;
@@ -182,22 +158,12 @@ final class CssSelectorMatcher
      * Entries do not bound bytes: a device-gated arm nests its selector in
      * `:where()` and `:not()` gates, and its parse is many times its text.
      * 10,000 such parses retained about 150 MB of heap, enough to exhaust
-     * a 512 MB import. The parses' serialized size bounds the cache too;
-     * their heap size is about four times it, so 2 MiB holds about 8 MB.
+     * a 512 MB import. A selector weighs as its text, plus the text of the
+     * compounds it was first to parse, at every level, times their weight:
+     * 2 MiB holds about 13 MB of heap.
      */
     private const PARSE_CACHE_BYTE_BUDGET = 2097152;
-
-    /**
-     * Serialized parses, oldest first. A page's passes each read all of its
-     * selectors in stylesheet order, so once they outgrow the bound above,
-     * every pass finds the ones it needs already dropped. Serialized, a parse
-     * takes a quarter of the heap and a fraction of the time to restore.
-     *
-     * @var array<string, string>
-     */
-    private static array $packed = array();
-    private static int $packedTotal = 0;
-    private const PACKED_PARSE_BYTE_BUDGET = 4194304;
+    private const COMPOUND_WEIGHT = 4;
     private static int $parses = 0;
 
     /** Selectors parsed from their text so far; observable for tests. */
@@ -206,7 +172,7 @@ final class CssSelectorMatcher
         return self::$parses;
     }
 
-    /** Serialized bytes the parse cache holds; observable for tests. */
+    /** Bytes the parse cache accounts for; observable for tests. */
     public static function parseCacheBytes(): int
     {
         return self::$parsedTotal;
@@ -983,7 +949,9 @@ final class CssSelectorMatcher
      */
     private static array $compounds = array();
     private static int $compoundBytes = 0;
-    private const COMPOUND_BYTE_BUDGET = 262144;
+    /** Text of every compound parsed so far, nested ones counted at each level. */
+    private static int $compoundTextRead = 0;
+    private const COMPOUND_BYTE_BUDGET = 131072;
 
     /** @return array{compound: array<string, mixed>, suffix: array{start: int, end: int}|null, type_span: array{start: int, end: int, name: string}|null}|null Spans count from the start of the compound. */
     private static function sharedCompound(string $source, bool $isRightmost): ?array
@@ -993,6 +961,7 @@ final class CssSelectorMatcher
             return self::$compounds[$key];
         }
         $parsed = self::parseCompound($source, $isRightmost);
+        self::$compoundTextRead += strlen($source);
         self::$compoundBytes += strlen($key);
         if ( self::$compoundBytes > self::COMPOUND_BYTE_BUDGET ) {
             self::$compounds = array();
