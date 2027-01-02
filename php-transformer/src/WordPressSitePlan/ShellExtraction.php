@@ -1085,10 +1085,25 @@ final class ShellExtraction
     /** @param array<string,mixed> $candidate A shell candidate of this markup. */
     private static function insideSection(string $markup, array $candidate): bool
     {
-        if ('header' !== $candidate['area'] || empty($candidate['nested_shell']) || !is_int($candidate['offset'] ?? null)) return false;
+        if (empty($candidate['nested_shell']) || !is_int($candidate['offset'] ?? null)) return false;
         $before = substr($markup, 0, $candidate['offset']);
 
         return preg_match_all('/<section\b/', $before) > substr_count($before, '</section>');
+    }
+
+    /**
+     * Whether the page shows content after its footer (a call bar for phones).
+     * Dialogs take no place there.
+     *
+     * @param array<string,mixed> $candidate A shell candidate of this markup.
+     */
+    private static function precedesContent(string $markup, array $candidate): bool
+    {
+        if ('footer' !== $candidate['area'] || !is_int($candidate['offset'] ?? null)) return false;
+        $after = substr($markup, $candidate['offset'] + strlen($candidate['markup']));
+        $after = preg_replace(array('/<dialog\b.*?<\/dialog>/s', '/<!--.*?-->/s'), '', $after) ?? '';
+
+        return '' !== trim(strip_tags($after, '<img>'));
     }
 
     /** @param array<int,array<string,mixed>> $pages @param array<string,true> $reservedSlugs @param array<int,array<string,mixed>> $runtimeDeclarations @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>} */
@@ -1337,7 +1352,9 @@ final class ShellExtraction
             // whole banner and only the other templates take the bar alone. The
             // same holds for a bar inside the opening section: taken out, it
             // stands above that section's background and adds its own height.
-            $keepsBanner = $singlePage && !$inlineShell && (isset($first['shared_leading']) || self::insideSection($pages[$cluster['indexes'][0]]['canonical_block_markup'], $first)) && null === $absorbed && null === $bindingHoist && !empty($pages[$cluster['indexes'][0]]['entrypoint']);
+            // A footer inside the closing section loses that section's ground in
+            // the same way, and content behind a footer would end up before it.
+            $keepsBanner = $singlePage && !$inlineShell && (isset($first['shared_leading']) || self::insideSection($pages[$cluster['indexes'][0]]['canonical_block_markup'], $first) || self::precedesContent($pages[$cluster['indexes'][0]]['canonical_block_markup'], $first)) && null === $absorbed && null === $bindingHoist && !empty($pages[$cluster['indexes'][0]]['entrypoint']);
             $beforeShells = array();
             foreach ($keepsBanner ? array() : $withoutShells as $index => $withoutShell) {
                 $beforeShells[$pages[$index]['source_path']] = $pages[$index]['canonical_block_markup'];
