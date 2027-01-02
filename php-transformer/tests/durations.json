@@ -311,6 +311,7 @@
     "tests/contract/linked-image-inline-display.php": 0.1,
     "tests/contract/linked-native-button-icon.php": 0.13,
     "tests/contract/listing-pagination-nav-is-not-chrome.php": 0.37,
+    "tests/contract/listing-title-and-excerpt-per-device.php": 0.3,
     "tests/contract/local-stylesheet-import-font-materialization.php": 0.1,
     "tests/contract/lowered-text-type-presentation.php": 0.1,
     "tests/contract/main-skip-link-native.php": 1.13,
