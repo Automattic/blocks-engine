@@ -111,7 +111,7 @@ $check(array(null, null, null) === array_column(array_filter(array_column($made[
 $check(array('bridge' => 1, 'kites' => 0, 'otters' => 2) === $order, 'The host learns the order of the list: ' . json_encode($order));
 foreach (array('og:type' => '<meta property="og:type" content="article">', 'Article' => $data(array('@type' => 'Article'))) as $what => $head) $check(array() === $articles($trips($head)), 'A short page is none for having ' . $what . ', which tools write on every page.');
 $check(array() === $articles($trips($data(array('@type' => 'BlogPosting')), '<article><h2>A</h2>' . $text('a') . '</article><article><h2>B</h2>' . $text('b') . '</article>')), 'Several on one page are none, also when it is marked.');
-$check(1 === count($articles($one(array('@type' => 'BlogPosting', 'datePublished' => array('2026-03-04'))))), 'A date that is no text is left out.');
+$check('2026-03-04' === ($articles(array('index.html' => $home, 'one.html' => $html('One', '<h1>One</h1><p>4 March 2026</p>' . $text('a friend'), $data(array('@type' => 'BlogPosting')))))['one.html']['date'] ?? null), 'A marked page with enough text keeps the date below its title.');
 
 $found = $articles(array('index.html' => $home, 'one.html' => $html('One', '<p><time itemprop="datePublished" datetime="2026-03-04">4 March</time> <time datetime="2026-06-09">9 June</time></p><h1>One</h1><div>It cost $45</div>' . $text('a friend'), '<meta property="og:type" content="article">')));
 $check('2026-03-04' === ($found['one.html']['date'] ?? null), 'The day of publication counts, not that of a change, and what says it is an article may name a price: ' . json_encode($found));

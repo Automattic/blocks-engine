@@ -253,8 +253,9 @@ final class Articles
         }
         foreach ($top as $node) if ('text' === $node->type && null === self::ancestor($node, array('h1'))) foreach (self::parts($node->value) as $part) if (self::isUnreadDate($part)) $page['unread'] ??= $part;
         $given = null !== $page['date'];
-        // A day in the text of a marked page may be that of a trip or a party.
-        if (!$given && !$page['named'] && 1 === count($dates)) $page['date'] = (string) array_key_first($dates);
+        $short = $words < self::WORDS || $paragraphs < 2;
+        // A day on a short marked page may be that of a trip or a party.
+        if (!$given && !($page['named'] && $short) && 1 === count($dates)) $page['date'] = (string) array_key_first($dates);
         if (1 === count($dates)) $page['label'] = self::label(reset($dates), $title);
         foreach ($top as $node) if ('' === $page['author'] && $node->isElement() && self::isAuthor($node)) $page['author'] = Whitespace::collapse($node->text());
         foreach ($nodes as $node) {
@@ -272,7 +273,7 @@ final class Articles
         $page['against'] = match (true) {
             null !== $page['against'] => $page['against'],
             self::holdsSeveral($main, $headings[0]) => 'it holds several articles',
-            !$page['named'] && ($words < self::WORDS || $paragraphs < 2) => 'it has little text to read',
+            !$page['named'] && $short =>'it has little text to read',
             default => null,
         };
         $page['several'] = !$given && count($dates) > 1;
@@ -315,7 +316,7 @@ final class Articles
         $list = static fn(mixed $value): array => array_values(array_filter(array_map(static fn(mixed $item): string => is_string($item) ? Whitespace::collapse($item) : '', is_array($value) ? $value : explode(',', is_string($value) ? $value : ''))));
         if (1 === count($articles)) {
             $found['structured'] = true;
-            $found['date'] = self::instant(is_string($articles[0]['datePublished'] ?? null) ? $articles[0]['datePublished'] : '');
+            $found['date'] = self::instant((string) ($articles[0]['datePublished'] ?? ''));
             $found['author'] = $first($articles[0]['author'] ?? '');
             $found['categories'] = is_array($articles[0]['articleSection'] ?? null) ? $list($articles[0]['articleSection']) : array_filter(array($first($articles[0]['articleSection'] ?? '')));
             $found['tags'] = $list($articles[0]['keywords'] ?? '');
