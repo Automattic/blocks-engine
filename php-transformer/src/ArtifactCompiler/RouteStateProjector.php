@@ -44,8 +44,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
  *
  * `aria-current` stays where WordPress restores it: on a menu link to the
  * page, whose state navigation re-derives on the served route. A link to a
- * fragment names a section, not the page, and a current link outside a menu
- * (a brand link) has nothing to restore it on other routes, so both lose it.
+ * fragment names a section, not the page. An explicitly marked entry in a
+ * menu of document links can still be current within that set; a bare
+ * same-document jump or a brand link is not such a menu entry.
  * WordPressCompatCss replays author state selectors against the served
  * route's `aria-current`.
  *
@@ -1527,7 +1528,8 @@ final class RouteStateProjector
     /**
      * The compiler retains page-item state until navigation can lift its paint
      * to runtime selectors. Standalone normalization still removes router
-     * tokens; fragment links never retain them because they name no page.
+     * tokens. A fragment cannot name the current page, but an explicit
+     * non-page state can mark the current entry in a navigation set.
      */
     public static function normalize(string $html, bool $preserveNavigationPresentation = false): string
     {
@@ -1607,7 +1609,9 @@ final class RouteStateProjector
                 $link->removeAttribute('data-status');
                 $changed = true;
             }
-            if ($link->hasAttribute('aria-current') && (ArtifactPath::namesSection($link->getAttribute('href')) || (array() !== $resting && ! self::inMenu($link)))) {
+            $inMenu = self::inMenu($link);
+            $currentEntry = $preserveNavigationPresentation && $inMenu && self::isCurrentFragmentEntry($link);
+            if ($link->hasAttribute('aria-current') && ((ArtifactPath::namesSection($link->getAttribute('href')) && !$currentEntry) || (array() !== $resting && !$inMenu))) {
                 $link->removeAttribute('aria-current');
                 $changed = true;
             }
@@ -1620,6 +1624,16 @@ final class RouteStateProjector
 
         $output = HtmlSerialization::documentHtml($document);
         return is_string($output) ? $output : $html;
+    }
+
+    /** An explicit current entry in a set of links to sections of documents. */
+    public static function isCurrentFragmentEntry(DOMElement $link): bool
+    {
+        $href = trim($link->getAttribute('href'));
+        $value = strtolower(trim($link->getAttribute('aria-current')));
+
+        return ArtifactPath::namesSection($href) && !str_starts_with($href, '#')
+            && in_array($value, array('true', 'location', 'step', 'date', 'time'), true);
     }
 
     private static function isCurrent(DOMElement $link): bool

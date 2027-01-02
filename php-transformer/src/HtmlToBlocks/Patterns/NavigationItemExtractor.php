@@ -1655,6 +1655,12 @@ final class NavigationItemExtractor
             }
         }
 
+        // Fragment entries cannot be recovered by matching the served page.
+        // Keep the captured state when menu entities strip route-current classes.
+        if ( RouteStateProjector::isCurrentFragmentEntry($anchor) ) {
+            $itemAttrs['metadata']['blocksEngineCurrentFragmentEntry'] = true;
+        }
+
         // An explicit list overrides URL matching, including an empty list
         // when no capture marks this item current.
         if ( is_array($currentSources) ) {

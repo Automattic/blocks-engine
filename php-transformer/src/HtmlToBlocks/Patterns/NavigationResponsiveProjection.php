@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssPropertyName;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CoreSelectorScoping;
@@ -43,6 +44,8 @@ final class NavigationResponsiveProjection
      * {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EngineSupportCss::listNavigationHostRepairCss()}.
      */
     private const LIST_NAVIGATION_CLASS = 'blocks-engine-list-navigation';
+
+    private const GRID_LIST_NAVIGATION_PREFIX = 'blocks-engine-navigation-grid-list-';
 
     /** Marks a right-to-left menu, whose list browsers indent on the right. */
     public const RIGHT_TO_LEFT_CLASS = 'blocks-engine-rtl-navigation';
@@ -1420,11 +1423,11 @@ final class NavigationResponsiveProjection
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
      */
-    public function withSourcePanelListDisplay(array $attrs, DOMElement $element, ?DOMElement $list, NavigationPatternContext $context): array
+    public function withSourcePanelListDisplay(array $attrs, DOMElement $element, ?DOMElement $list, NavigationPatternContext $context, ?DOMElement $hostSource = null): array
     {
         $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
         if ( $list instanceof DOMElement && in_array(self::LIST_NAVIGATION_CLASS, $classes, true) ) {
-            $grid = $this->withSourceGridListLayout($attrs, $list, $context);
+            $grid = $this->withSourceGridListLayout($attrs, $hostSource ?? $element, $list, $context);
             if ( $grid !== $attrs ) {
                 return $grid;
             }
@@ -1482,6 +1485,40 @@ final class NavigationResponsiveProjection
         return $this->withClassName($attrs, $marker);
     }
 
+    /** A split landmark keeps its own box when the source panel is visible. */
+    public function gridListLandmarkClass(DOMElement $landmark, NavigationPatternContext $context): string
+    {
+        $styles = $context->styleResolver();
+        $display = $styles->conditionalStyle()->authoredControlPresentation($landmark, array('display'), complete: true);
+        $base = CssValueInspector::carriableDeclarationValue($display['']['display'] ?? '');
+        $shown = '' !== $base && 'none' !== $base ? $base : $styles->defaultTagDisplay($landmark);
+        $marker = 'blocks-engine-navigation-grid-landmark-' . substr(hash('sha256', serialize(array($shown, $display))), 0, 12);
+        $target = ':root .wp-block-group.' . $marker;
+        $source = SourceDom::elementSelector($landmark);
+        $projection = $context->sourceTargetProjection();
+        $projection?->record($source, $target . ':has(>.wp-block-navigation>.wp-block-navigation__container,>.wp-block-navigation>.wp-block-navigation__responsive-container.is-menu-open)', 'display:' . $shown . '!important');
+        foreach ( $display as $conditions => $declarations ) {
+            $value = CssValueInspector::carriableDeclarationValue($declarations['display'] ?? '');
+            if ( '' === $value || ( '' === $conditions && 'none' !== $value ) ) {
+                continue;
+            }
+            // The opener replaces a sibling of the hidden source landmark.
+            // Keep the opener reachable without painting the closed panel.
+            $panel = '>.wp-block-navigation>.wp-block-navigation__responsive-container';
+            $selector = $target . ':has(' . ( 'none' === $value ? $panel . ':not(.is-menu-open)' : '>.wp-block-navigation>.wp-block-navigation__container,' . $panel ) . ')';
+            $projection?->record($source, $selector, 'display:' . ( 'none' === $value ? 'contents' : $value ) . '!important',
+                '' === $conditions ? array() : explode('{', $conditions));
+        }
+
+        return $marker;
+    }
+
+    /** @param array<string, mixed> $attrs */
+    public function hasProjectedGridList(array $attrs): bool
+    {
+        return str_contains((string) ($attrs['className'] ?? ''), self::GRID_LIST_NAVIGATION_PREFIX);
+    }
+
     /**
      * Move layout onto the list that actually owns the items, including in
      * core's responsive markup. A closed overlay must still stay hidden.
@@ -1489,7 +1526,7 @@ final class NavigationResponsiveProjection
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
      */
-    private function withSourceGridListLayout(array $attrs, DOMElement $list, NavigationPatternContext $context): array
+    private function withSourceGridListLayout(array $attrs, DOMElement $hostSource, DOMElement $list, NavigationPatternContext $context): array
     {
         $projection = $context->sourceTargetProjection();
         if ( null === $projection ) {
@@ -1497,12 +1534,13 @@ final class NavigationResponsiveProjection
         }
         $styles = $context->styleResolver();
         $inline = SourceDeclarations::inline($list);
-        $values = static function (string $property) use ($list, $styles, $inline): array {
-            $declared = $styles->conditionalStyle()->declaredPresentation($list, $property);
+        $values = static function (string $property, ?DOMElement $element = null) use ($list, $styles, $inline): array {
+            $declarations = $element instanceof DOMElement ? SourceDeclarations::inline($element) : $inline;
+            $declared = $styles->conditionalStyle()->declaredPresentation($element ?? $list, $property);
             $base = $declared->resolvedValueWhere(static fn (array $conditions): bool => array() === preg_grep('/^@layer\b/i', $conditions, PREG_GREP_INVERT));
             $conditional = $declared->conditional();
-            if ( isset($inline[$property]) && ( CssValueInspector::isImportant($inline[$property]) || ! CssValueInspector::isImportant($base) ) ) {
-                $base = $inline[$property];
+            if ( isset($declarations[$property]) && ( CssValueInspector::isImportant($declarations[$property]) || ! CssValueInspector::isImportant($base) ) ) {
+                $base = $declarations[$property];
                 $conditional = CssValueInspector::isImportant($base) ? array() : array_filter($conditional, CssValueInspector::isImportant(...));
             }
             return array( '' => $base ) + $conditional;
@@ -1527,8 +1565,14 @@ final class NavigationResponsiveProjection
             $spacing = $styles->conditionalStyle()->responsiveSpacing($list, $axis, 'normal');
             $properties[$axis] = array( '' => $spacing['base'] ) + $spacing['conditional'];
         }
-        $padding = $styles->conditionalStyle()->restatablePadding($list);
-        $marker = 'blocks-engine-navigation-grid-list-' . substr(hash('sha256', serialize(array($properties, $padding))), 0, 12);
+        $ownsHostBox = !$hostSource->isSameNode($list);
+        $hostDisplay = $ownsHostBox ? $values('display', $hostSource) : array();
+        $listBoxProperties = array_diff(AuthorSelectorProjectionState::NAVIGATION_LIST_BOX_PROPERTIES,
+            array( 'display', 'flex-direction', 'flex-wrap', 'gap', 'row-gap', 'column-gap', 'justify-content', 'align-items', 'align-content' ));
+        $box = $styles->conditionalStyle()->authoredControlPresentation($list, array_merge(array_values($listBoxProperties), array(
+            'height', 'min-height', 'max-height', 'position', 'inset', 'top', 'right', 'bottom', 'left', 'transform', 'box-shadow', 'opacity', 'filter',
+        )), complete: true);
+        $marker = self::GRID_LIST_NAVIGATION_PREFIX . substr(hash('sha256', serialize(array($properties, $box, $hostDisplay))), 0, 12);
         $host = '.wp-block-navigation.blocks-engine-list-navigation.' . $marker;
         $panel = $host . '>.wp-block-navigation__responsive-container';
         $content = $panel . ' .wp-block-navigation__responsive-container-content';
@@ -1536,31 +1580,56 @@ final class NavigationResponsiveProjection
         // transport in the responsive render. Never target a submenu list.
         $target = ':root ' . $host . '>.wp-block-navigation__container,' . $content . '>.wp-block-navigation__container';
         $source = SourceDom::elementSelector($list);
-        // Do not unhide a closed overlay. Core still owns its open/close state.
-        $projection->record($source, ':root ' . $host . ':has(>.wp-block-navigation__container,>.wp-block-navigation__responsive-container.is-menu-open),'
-            . $panel . '.is-menu-open,' . $panel . ' :is(.wp-block-navigation__responsive-close,.wp-block-navigation__responsive-dialog,.wp-block-navigation__responsive-container-content)', 'display:contents!important');
+        // The nav owns its original box; only synthetic transport wrappers
+        // disappear. When core/navigation itself replaces the list, its host
+        // is another transport wrapper. Leave a closed overlay hidden.
+        if ( $ownsHostBox ) {
+            $hostDisplay[''] = $hostDisplay[''] ?: $styles->defaultTagDisplay($hostSource);
+            foreach ( $hostDisplay as $conditions => $display ) {
+                $display = CssValueInspector::carriableDeclarationValue($display);
+                if ( '' === $display || ( 'mobile' === ($attrs['overlayMenu'] ?? '') && 'none' === $display ) ) {
+                    // The hidden source panel is now a visible opener; Core
+                    // hides the responsive container instead of the nav.
+                    continue;
+                }
+                $projection->record(SourceDom::elementSelector($hostSource), ':root ' . $host . ':not(.wp-block-navigation__container)',
+                    'display:' . $display . '!important', '' === $conditions ? array() : explode('{', $conditions));
+            }
+        } else {
+            $projection->record($source, ':root ' . $host . ':has(>.wp-block-navigation__container,>.wp-block-navigation__responsive-container.is-menu-open)', 'display:contents!important');
+        }
+        $projection->record($source, $panel . '.is-menu-open,' . $panel . ' :is(.wp-block-navigation__responsive-close,.wp-block-navigation__responsive-dialog,.wp-block-navigation__responsive-container-content)', 'display:contents!important');
         // At Core's inline-menu breakpoint the responsive container can also
         // show without being open. A source-specific collapse can still hide it.
         $inlinePanel = '.wp-block-navigation__responsive-container:not(.hidden-by-default):not(.is-menu-open)';
-        $projection->record($source, $host . ':has(>' . $inlinePanel . '),' . $host . '>' . $inlinePanel, 'display:contents', array('@media (min-width:600px)'));
-        $projection->record($source, $target, self::SOURCE_FLOW_LIST_BOX . ';box-sizing:border-box!important');
+        $inlineTarget = $host . '>' . $inlinePanel;
+        if ( !$ownsHostBox ) {
+            $inlineTarget .= ',' . $host . ':has(>' . $inlinePanel . ')';
+        }
+        $projection->record($source, $inlineTarget, 'display:contents', array('@media (min-width:600px)'));
+        $projection->record($source, $target, self::SOURCE_FLOW_LIST_BOX . ';width:auto!important;box-sizing:content-box!important');
         // Core's open overlay aligns its column-flex items' contents to the
         // start. Restore stretch for plain links without imposing a width on
         // either them or their grid cells. Authored link widths still apply.
         $projection->record($source, $panel . '.is-menu-open .wp-block-navigation__responsive-container-content>.wp-block-navigation__container>.wp-block-navigation-link', 'align-items:normal');
-        foreach ( $padding as $rule ) {
-            $declarations = array();
-            foreach ( $rule['declarations'] as $property => $value ) {
-                $declarations[] = $property . ':' . $value . '!important';
+        // Core repeats the host's classes on the list. Reset that copied box,
+        // then restate the list's own box, in its original media conditions.
+        foreach ( $box as $conditions => $declarations ) {
+            $body = array();
+            foreach ( $declarations as $property => $value ) {
+                $value = CssValueInspector::carriableDeclarationValue($value);
+                if ( '' !== $value ) {
+                    $body[] = $property . ':' . $value . '!important';
+                }
             }
-            $projection->record($source, $target, implode(';', $declarations), '' === $rule['condition'] ? array() : explode('{', $rule['condition']));
+            $projection->record($source, $target, implode(';', $body), '' === $conditions ? array() : explode('{', $conditions));
         }
         $resting = array();
         $conditional = array();
         foreach ( $properties as $property => $variants ) {
             foreach ( $variants as $conditions => $value ) {
-                $value = trim(CssValueInspector::withoutImportant($value));
-                if ( '' === $value || 1 === preg_match('~[{}<>;]|/\*~', $value) ) {
+                $value = CssValueInspector::carriableDeclarationValue($value);
+                if ( '' === $value ) {
                     continue;
                 }
                 $declaration = $property . ':' . $value . '!important';

@@ -1023,6 +1023,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             if (!str_contains($markup, 'wp:navigation ') && !isset($document['token'])) continue;
             foreach (array('navigation-link', 'navigation-submenu') as $navigationBlock) if (str_contains($markup, 'wp:' . $navigationBlock)) $navigationBlocks[$navigationBlock] = true;
         }
+        $fragmentEntries = self::markupContains($documentsWithMenus, 'blocksEngineCurrentFragmentEntry');
         if (array() !== $navigationBlocks) {
             // Core's navigation-link and navigation-submenu renderers only add
             // aria-current="page" when their own
@@ -1045,6 +1046,10 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             foreach (array_keys(array_intersect_key(array('navigation-link' => true, 'navigation-submenu' => true), $navigationBlocks)) as $navigationBlock) {
             $lines[] = "add_filter( 'render_block_core/{$navigationBlock}', static function ( string \$content, array \$block ): string {";
             $lines[] = "    if ( ! preg_match( '/<(a|button)\\b[^>]*\\bclass=\"[^\"]*\\bwp-block-navigation-item__content\\b[^>]*>/', \$content, \$anchor ) || str_contains( \$anchor[0], 'aria-current' ) ) return \$content;";
+            if ($fragmentEntries) {
+                // The projected current-item selectors use Core's page token.
+                $lines[] = "    if ( true === ( \$block['attrs']['metadata']['blocksEngineCurrentFragmentEntry'] ?? false ) && 'a' === \$anchor[1] ) return preg_replace( '/(<a\\b[^>]*\\bclass=\"[^\"]*\\bwp-block-navigation-item__content\\b[^\"]*\")/', '\$1 aria-current=\"page\"', \$content, 1 ) ?? \$content;";
+            }
             $lines[] = "    \$current = str_contains( (string) ( \$block['attrs']['className'] ?? '' ), 'blocks-engine-current-navigation-item' );";
             $lines[] = "    \$sources = \$block['attrs']['metadata']['blocksEngineCurrentSources'] ?? null;";
             $lines[] = "    \$url = is_string( \$block['attrs']['url'] ?? null ) ? trim( (string) \$block['attrs']['url'] ) : '';";
@@ -1193,9 +1198,9 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             $lines[] = CommentAreaRuntime::bootstrap();
         }
         self::serve($lines, $served, $units, 'comment_reply_title');
-        foreach (array_merge(EditorRestingStateRuntime::MARKERS, self::stylesCurrentItem($css) ? EditorRestingStateRuntime::MENU_ITEM_MARKERS : array()) as $marker) {
+        foreach (array_merge(EditorRestingStateRuntime::MARKERS, ($fragmentEntries || self::stylesCurrentItem($css)) ? EditorRestingStateRuntime::MENU_ITEM_MARKERS : array()) as $marker) {
             if (!self::markupContains($documentsWithForms, $marker)) continue;
-            $lines[] = EditorRestingStateRuntime::source();
+            $lines[] = EditorRestingStateRuntime::source($fragmentEntries);
             break;
         }
         self::serve($lines, $served, $units, 'editor_resting_state');
