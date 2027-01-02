@@ -133,7 +133,7 @@ final class RuntimeScriptSelectors
         if ( ! $this->documentScriptsAreReadable($html, $sourcePath, $files) ) return null;
 
         $names = array();
-        $scripts = array_merge($this->fileIndex->allScriptContents($files), array_column(HtmlTagScanner::scan($html, 'script'), 'content'));
+        $scripts = array_merge($this->fileIndex->allScriptContents($files), array_column(HtmlTagScanner::scan($html, 'script'), 'content'), array_column($files, 'script_hooks'));
         foreach ( $scripts as $script ) {
             if ( 1 === preg_match('/["\'`]--[\w-]*(?:["\']\s*(?:\+|\.concat)|\$\{)/', $script) ) return null;
             preg_match_all('/--[\w-]+/', $script, $matches);

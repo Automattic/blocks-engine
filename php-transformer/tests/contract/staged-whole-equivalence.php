@@ -61,9 +61,9 @@ $assert($slugs($whole) === $slugs($staged), 'both drivers extract the same templ
 $assert(str_contains($wholePages['about.html'] ?? '', 'color:#123456') || str_contains(implode('', array_column($whole['assets'] ?? array(), 'content')), '#123456'), 'the whole driver applies the stylesheet only the inner pages link');
 
 $hookInput = array('entrypoint' => 'index.html', 'files' => array(
-    'index.html' => '<header class="masthead"><p>Site name</p></header><main><p data-home="yes">Home copy</p></main>',
+    'index.html' => '<style>.enhanced .home-copy{display:flex}</style><header class="masthead"><p>Site name</p></header><main><div class="home-copy"><p data-home="yes">Home copy</p></div></main>',
     'about.html' => '<header class="masthead"><p>Site name</p></header><main><p data-about="yes">About copy</p></main>',
-), 'script_hooks' => array('index.html' => 'document.querySelector(".masthead"); node.dataset.home;', 'about.html' => 'node.dataset.about;'));
+), 'script_hooks' => array('index.html' => 'document.querySelector(".masthead"); node.dataset.home; document.body.classList.add("enhanced");', 'about.html' => 'node.dataset.about;'));
 $wholeResult = $compiler->compile($hookInput)->toArray();
 $shared = $compiler->prepareShared($hookInput);
 $receipts = array();
@@ -73,6 +73,11 @@ $wholeHooks = $wholeResult['source_reports']['wordpress_site_plan']['script_hook
 $stagedHooks = $stagedResult['source_reports']['wordpress_site_plan']['script_hooks'] ?? array();
 $assert(2 === count($wholeHooks) && $wholeHooks === $stagedHooks, 'script hook maps agree across both drivers and remain page-local', json_encode(array($wholeHooks, $stagedHooks)));
 $assert($byPath($wholeResult['source_reports']['wordpress_site_plan'] ?? array()) === $byPath($stagedResult['source_reports']['wordpress_site_plan'] ?? array()), 'script hook markup agrees across both drivers');
+
+foreach (array($wholeResult, $stagedResult) as $result) {
+    $assets = $result['source_reports']['wordpress_site_plan']['assets'] ?? array();
+    $assert(str_contains(implode("\n", array_column($assets, 'content')), '.enhanced .home-copy{display:flex}'), 'both drivers publish hook-reachable author CSS');
+}
 
 if ( 0 < $failures ) {
     fwrite(STDERR, "staged/whole equivalence FAILED: {$passes} passed, {$failures} failed\n");

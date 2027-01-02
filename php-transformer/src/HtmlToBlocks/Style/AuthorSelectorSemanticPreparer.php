@@ -23,6 +23,7 @@ final class AuthorSelectorSemanticPreparer
 {
     /** @var list<string> Executable source scripts outside the body DOM, such as head runtimes. */
     private array $runtimeScriptSources = array();
+    private ?RuntimeWrittenTokens $hookWrites = null;
 
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier $sourceElementClassifier,
@@ -72,6 +73,9 @@ final class AuthorSelectorSemanticPreparer
             array_column($session->runtimeBehaviorState()->runtimeProjectionScriptAssets(), 'content'),
             'is_string'
         ));
+        $this->hookWrites = is_string($options['script_hooks'] ?? null) ? RuntimeWrittenTokens::fromScripts(array(), array(), $options['script_hooks']) : null;
+        $authorStyles->hookWrites = $this->hookWrites;
+        if (is_string($options['script_hooks'] ?? null)) $this->runtimeScriptSources[] = $options['script_hooks'];
         $authorStyles->siteSelectorPruner = ($options['site_selector_pruner'] ?? null) instanceof \Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner ? $options['site_selector_pruner'] : null;
         $session->installAuthorStyleAnalysis($authorStyles);
         $sourceStyles = $session->sourceStyleResolutionState();
@@ -1057,6 +1061,7 @@ final class AuthorSelectorSemanticPreparer
      */
     private function sourceScriptsWriteAttribute(AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections, string $name): bool
     {
+        if ((str_starts_with($name, 'data-') || str_starts_with($name, 'aria-') || in_array($name, array('class', 'style', 'hidden', 'open'), true)) && $this->hookWrites?->writesAttribute($name)) return true;
         $runtimeScriptSources = $this->runtimeScriptSources;
         return $projections->scriptWritesAttribute($name, static function () use ($authorStyles, $name, $runtimeScriptSources): bool {
             $document = $authorStyles->sourceBody()->ownerDocument;

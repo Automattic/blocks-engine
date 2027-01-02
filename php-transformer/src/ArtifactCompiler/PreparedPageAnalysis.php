@@ -44,9 +44,9 @@ final class PreparedPageAnalysis
      * @param list<string|array{file:string}> $evidence
      * @return array<string,mixed>
      */
-    public function selectorFacts(array $evidence): array
+    public function selectorFacts(array $evidence, array $styleScripts = array()): array
     {
-        return (new UnreachableSelectorPruner($this->evidenceTexts($evidence), true, ArtifactStylesheets::selectorStylesheets($this->files)))->facts();
+        return ArtifactStylesheets::selectorPrunerForScripts($this->evidenceTexts($evidence), true, ArtifactStylesheets::selectorStylesheets($this->files), $styleScripts)->facts();
     }
 
     /**

@@ -41,6 +41,8 @@ final class UnreachableSelectorPruner
     private bool $wordPressStates = true;
     /** Whether names the converter or WordPress mint need evidence as well. */
     private bool $mintedNamesNeedEvidence = false;
+    private bool $computedClasses;
+    private bool $computedAttributes;
 
     /** @var array<string, true> */
     private array $live = array();
@@ -71,8 +73,10 @@ final class UnreachableSelectorPruner
      * @param list<string>|null $stylesheets Whole-site author styles, including inline sheets; null disables property pruning.
      * @param array<string, mixed>|null $facts What {@see facts()} returned for the same arguments.
      */
-    public function __construct(array $texts, bool $pruneTypes = false, ?array $stylesheets = null, ?array $facts = null)
+    public function __construct(array $texts, bool $pruneTypes = false, ?array $stylesheets = null, ?array $facts = null, bool $computedClasses = false, bool $computedAttributes = false)
     {
+        $this->computedClasses = $facts['computed_classes'] ?? $computedClasses;
+        $this->computedAttributes = $facts['computed_attributes'] ?? $computedAttributes;
         $this->evidenceText = implode("\n", $texts);
         $this->evidenceTexts = $texts;
         $this->evidenceChunks = new \stdClass();
@@ -161,7 +165,8 @@ final class UnreachableSelectorPruner
      */
     public function facts(): array
     {
-        return array(
+        return ($this->computedClasses ? array('computed_classes' => true) : array())
+            + ($this->computedAttributes ? array('computed_attributes' => true) : array()) + array(
             'judges_types' => $this->judgesTypes,
             'wordpress_states' => $this->wordPressStates,
             'password_field' => $this->hasPasswordField,
@@ -375,7 +380,7 @@ final class UnreachableSelectorPruner
         }, $selector);
         if (str_contains($selector, '\\')) return true;
         foreach (self::requiredTokens($selector, $preserveIds) as $token) {
-            if (!$this->sourceNamed($token, true)) return false;
+            if (!$this->computedClasses && !$this->sourceNamed($token, true)) return false;
         }
         // Only the source-side pass opts into type pruning. After conversion,
         // native block wrappers may legitimately introduce new element types.
@@ -408,7 +413,7 @@ final class UnreachableSelectorPruner
                 // Custom data/ARIA attributes have no implicit browser state;
                 // runtime and metadata mentions (including constructed prefixes)
                 // conservatively keep them live. Never inspect :not() arguments.
-                if ($this->judgesTypes) {
+                if ($this->judgesTypes && !$this->computedAttributes) {
                     $attribute = CssSelectorMatcher::parse('*' . substr($selector, $i, $close - $i + 1));
                     foreach ($attribute['compounds'][0]['attributes'] ?? array() as $requirement) {
                         $name = strtolower($requirement['name']);

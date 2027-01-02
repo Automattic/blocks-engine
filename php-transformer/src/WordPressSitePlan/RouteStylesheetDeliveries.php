@@ -170,7 +170,7 @@ final class RouteStylesheetDeliveries
      * @param array<string,string> $templateParts Per document source path, the markup of the template parts its template renders that not every document renders (see {@see self::templatePartMarkups()}).
      * @return list<array<string,mixed>>
      */
-    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null, array $templateParts = array(), ?StepTimer $timer = null): array
+    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null, array $templateParts = array(), ?StepTimer $timer = null, array $styleScripts = array()): array
     {
         // Template parts render inside the body like a document's own markup:
         // their classes are never on a document root.
@@ -184,9 +184,9 @@ final class RouteStylesheetDeliveries
             $rootClasses[(string) $source] = array_fill_keys($classes, true);
             $routeClasses += array_fill_keys($classes, true);
         }
-        $carried = null === $shared ? null : self::carriedClasses($assets, $documentsBySource, $shared, $owned);
+        $carried = null === $shared ? null : self::carriedClasses($assets, $documentsBySource, $shared, $owned, $styleScripts);
         $elements = null === $carried ? array() : self::elementClassSets($documentsBySource, $carried, $entities, $templateParts);
-        $rootTokens = self::rootTokens($assets, $documentsBySource, $shared . "\n" . $partMarkup, $sharedRecords ?? (string) $shared, $entities);
+        $rootTokens = self::rootTokens($assets, $documentsBySource, $shared . "\n" . $partMarkup, ($sharedRecords ?? (string) $shared) . (array() === $styleScripts ? '' : "\n" . implode("\n", $styleScripts)), $entities);
         if (array() === $routeClasses && null === $carried) return $assets;
         $stylesheets = $partTargets = $targets = array();
         foreach ($assets as $index => $asset) {
@@ -716,10 +716,10 @@ final class RouteStylesheetDeliveries
      * @param ?string $lent Source path of the document whose identity other views borrow.
      * @return list<array<string,mixed>>
      */
-    public static function withUnownedViewCopies(array $assets, array $pages, array $rootDocuments, string $shared, array $owned = array(), ?string $lent = null): array
+    public static function withUnownedViewCopies(array $assets, array $pages, array $rootDocuments, string $shared, array $owned = array(), ?string $lent = null, array $styleScripts = array()): array
     {
         $documents = StylesheetScopes::documentsBySource($pages, $rootDocuments);
-        $carried = self::carriedClasses($assets, $documents, $shared, $owned);
+        $carried = self::carriedClasses($assets, $documents, $shared, $owned, $styleScripts);
         if (null === $carried) return $assets;
         $roots = self::tokens(implode("\n", array_map(self::rootMetadata(...), $documents)));
         $stylesheets = $bytes = $targets = array();
@@ -1123,9 +1123,9 @@ final class RouteStylesheetDeliveries
      * @param array<string,string> $owned
      * @return array{documents:array<string,array<string,true>>,elsewhere:array<string,true>,shared:array<string,true>,scripts:string,markers:array<string,array<string,true>>,shared_markers:array<string,true>,id_suffixes:list<string>}|null
      */
-    private static function carriedClasses(array $assets, array $documentsBySource, string $shared, array $owned = array()): ?array
+    private static function carriedClasses(array $assets, array $documentsBySource, string $shared, array $owned = array(), array $styleScripts = array()): ?array
     {
-        $scripts = '';
+        $scripts = implode("\n", $styleScripts);
         foreach ($assets as $asset) {
             if ('css' === ($asset['kind'] ?? null) || !empty($asset['binary'])) continue;
             $script = in_array($asset['kind'] ?? null, array('js', 'script', 'html', 'json'), true) || 1 === preg_match('/\.(?:m?js|html?|json)$/i', (string) ($asset['target_path'] ?? $asset['source_path'] ?? ''));
