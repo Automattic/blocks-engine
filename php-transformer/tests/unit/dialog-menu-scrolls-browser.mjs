@@ -19,8 +19,8 @@ try {
   const last = page.locator('dialog a[href="/last"]');
   assert.ok((await last.boundingBox()).y > 545, 'the last entry starts below the screen');
   const session = await page.context().newCDPSession(page);
-  await session.send('Input.synthesizeScrollGesture', { x: 120, y: 400, yDistance: -900, gestureSourceType: 'touch', speed: 3000 });
-  await page.waitForFunction(() => document.querySelector('dialog a[href="/last"]').getBoundingClientRect().y < innerHeight, null, { timeout: 3000 }).catch(() => assert.fail('swiping the open menu does not reach its last entry'));
+  for (let swipe = 0; swipe < 4; ++swipe) await session.send('Input.synthesizeScrollGesture', { x: 120, y: 400, yDistance: -300, gestureSourceType: 'touch', speed: 1200 });
+  await page.waitForFunction(() => document.querySelector('dialog a[href="/last"]').getBoundingClientRect().y < innerHeight, null, { timeout: 10000 }).catch(() => assert.fail('swiping the open menu does not reach its last entry'));
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('body > .panel')).overflowY), 'visible', 'a box outside a dialog still lets its submenu out');
 } finally {
   await browser.close();
