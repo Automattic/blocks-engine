@@ -910,6 +910,7 @@ final class WrapperCoalescer
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
         $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $foldedClass, $exclusionClass, $sparedClass, $rigidClass)), ...$linkCarriers);
+        $childAttrs['className'] = $this->withoutOverriddenZeroBoxes($element, (string) $childAttrs['className']);
         if ('core/buttons' === ($childBlock['blockName'] ?? null) && in_array('width', array_merge(...array_values($decision['exclusions'])), true)) {
             foreach (SourceDom::tokens((string) $childAttrs['className']) as $class) $this->session->generatedSupportStylesheetState()->releaseButtonsBlockWidth($class);
         }
@@ -950,6 +951,42 @@ final class WrapperCoalescer
             $childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] = $runtime;
         }
         return ($this->blockFactory ??= new BlockFactory())->rebuild($childBlock, $childAttrs);
+    }
+
+    /**
+     * A box a global reset zeroes carries that zero as an engine class. Where
+     * the wrapper's rules space the same side, at any width or device, the
+     * child is now the box they space, and the class would outrank them.
+     */
+    private function withoutOverriddenZeroBoxes(DOMElement $wrapper, string $className): string
+    {
+        $generated = $this->session->generatedSupportStylesheetState();
+        $classes = SourceDom::tokens($className);
+        foreach ($classes as $index => $class) {
+            $zero = $generated->globalZeroBox($class);
+            if (null === $zero) continue;
+            $kept = array_values(array_filter($zero['sides'], fn (string $side): bool => ! $this->spacesSide($wrapper, $zero['box'], $side)));
+            if ($kept === $zero['sides']) continue;
+            unset($classes[$index]);
+            if (array() !== $kept) $classes[] = $generated->globalZeroBoxMarker($zero['block'], $zero['box'], $kept);
+        }
+        return implode(' ', $classes);
+    }
+
+    private function spacesSide(DOMElement $element, string $box, string $side): bool
+    {
+        $axis = in_array($side, array('top', 'bottom'), true) ? 'block' : 'inline';
+        $properties = array($box, $box . '-' . $side, $box . '-' . $axis, $box . '-' . $axis . '-start', $box . '-' . $axis . '-end');
+        foreach ($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, $properties) as $property => $values) {
+            foreach ($values as $value) {
+                $value = CssValueInspector::withoutImportant($value);
+                if ($property === $box && CssValueInspector::hasPositionalSides($value)) {
+                    $value = CssValueInspector::expandBoxShorthand($value)[array_search($side, array('top', 'right', 'bottom', 'left'), true)];
+                }
+                if ('' !== trim($value) && ! CssValueInspector::isZeroLength($value)) return true;
+            }
+        }
+        return false;
     }
 
     private ?RestatedWrapperIdentity $restatedIdentity = null;
