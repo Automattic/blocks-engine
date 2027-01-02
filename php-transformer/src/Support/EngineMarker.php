@@ -54,6 +54,12 @@ final class EngineMarker
 
     /** Fixed classes shared by converted block markup and editor styles. */
     public const CSS_OWNED_GRID_CLASS = 'blocks-engine-css-owned-grid';
+    public const SYNTHETIC_PARAGRAPH_CLASS = 'blocks-engine-synthetic-paragraph';
+    /** The paragraph represents a block-level source box, not a transparent carrier. */
+    public const SOURCE_BOX_PARAGRAPH_CLASS = 'blocks-engine-source-box-paragraph';
+    /** A link paragraph that keeps an inline box so the editor can focus its RichText root. */
+    public const INLINE_ANCHOR_CARRIER_CLASS = 'blocks-engine-inline-anchor-carrier';
+    public const EDITOR_CARRIER_BOX_CLASS_PREFIX = 'blocks-engine-editor-carrier-box-';
     public const KEPT_BUTTON_CLASS = 'blocks-engine-kept-button';
     public const EMPTY_VISUAL_GROUP_CLASS = 'blocks-engine-empty-visual-group';
 

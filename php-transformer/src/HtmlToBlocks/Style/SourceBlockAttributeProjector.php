@@ -20,7 +20,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\FillImageFigureCss;
 /** Projects source identities and structural carriers onto canonical block attributes. */
 final class SourceBlockAttributeProjector
 {
-    public const SYNTHETIC_PARAGRAPH_CLASS = 'blocks-engine-synthetic-paragraph';
+    public const SYNTHETIC_PARAGRAPH_CLASS = EngineMarker::SYNTHETIC_PARAGRAPH_CLASS;
     /**
      * A heading element core saves for a source control that was not a
      * heading (a `<summary>` lowered to core/accordion-heading). Author type
@@ -28,10 +28,8 @@ final class SourceBlockAttributeProjector
      * to exclude it (AuthorSelectorProjector::rewriteSourceTagTypes()).
      */
     public const SYNTHETIC_HEADING_CLASS = 'blocks-engine-synthetic-heading';
-    /** A synthetic paragraph that is itself a lowered block-level source box, not a transparent carrier. */
-    public const SOURCE_BOX_PARAGRAPH_CLASS = 'blocks-engine-source-box-paragraph';
-    /** A synthetic link paragraph that keeps an inline box, so the editor can focus its RichText root. */
-    public const INLINE_ANCHOR_CARRIER_CLASS = 'blocks-engine-inline-anchor-carrier';
+    public const SOURCE_BOX_PARAGRAPH_CLASS = EngineMarker::SOURCE_BOX_PARAGRAPH_CLASS;
+    public const INLINE_ANCHOR_CARRIER_CLASS = EngineMarker::INLINE_ANCHOR_CARRIER_CLASS;
     public const SYNTHETIC_SVG_PARAGRAPH_CLASS = 'blocks-engine-synthetic-svg-paragraph';
     /**
      * A synthetic paragraph whose RichText keeps its source item (a classed
@@ -162,7 +160,7 @@ final class SourceBlockAttributeProjector
     /** What an element may declare, at any viewport, and still flow inline with its siblings. */
     private const INLINE_FLOW_DECLARATIONS = array( 'display' => array( '', 'inline' ), 'float' => array( '', 'none' ), 'position' => array( '', 'static', 'relative' ) );
     private const SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX = 'blocks-engine-synthetic-header-anchor-';
-    private const EDITOR_CARRIER_BOX_CLASS_PREFIX = 'blocks-engine-editor-carrier-box-';
+    private const EDITOR_CARRIER_BOX_CLASS_PREFIX = EngineMarker::EDITOR_CARRIER_BOX_CLASS_PREFIX;
     /** What places a flex or grid item in its container, rather than inside its own box. */
     private const ITEM_PLACEMENT_PROPERTIES = array( 'order', 'align-self', 'justify-self', 'place-self', 'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'grid-area', 'grid-row', 'grid-row-start', 'grid-row-end', 'grid-column', 'grid-column-start', 'grid-column-end' );
 

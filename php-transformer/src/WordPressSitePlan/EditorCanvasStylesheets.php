@@ -8,9 +8,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\FillImageFigureCss;
 
 /**
@@ -394,9 +393,9 @@ final class EditorCanvasStylesheets
     private static function withGridAnchorPlacement(string $css): string
     {
         if (!str_contains($css, 'grid-')) return $css;
-        $carrier = ':where(.editor-styles-wrapper .' . AuthorLayoutOwnership::CSS_OWNED_GRID_CLASS . '>p.'
-            . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ':not(.' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS
-            . ',.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . '))';
+        $carrier = ':where(.editor-styles-wrapper .' . EngineMarker::CSS_OWNED_GRID_CLASS . '>p.'
+            . EngineMarker::SYNTHETIC_PARAGRAPH_CLASS . ':not(.' . EngineMarker::SOURCE_BOX_PARAGRAPH_CLASS
+            . ',.' . EngineMarker::INLINE_ANCHOR_CARRIER_CLASS . '))';
         return (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $prelude, string $body) use ($carrier): string {
             $original = $prelude . '{' . $body . '}';
             if (!str_contains($body, 'grid-') || str_contains($body, '{')) return $original;

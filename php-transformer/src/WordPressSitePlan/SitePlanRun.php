@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderedAccordionIcon;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
@@ -560,7 +561,8 @@ final class SitePlanRun
         unset($part);
         ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $themeProjection['theme'], 'assets' => $assets] = $this->withRepeatedBlockStyles($pages, $parts, $frameParts, $assets, $shellDeclarations, $themeProjection['theme'], (string) json_encode(array($shellFrames['frames'] ?? array(), $documentChrome, $shellDeclarations, $runtimeEntityRecords)));
         PostChrome::withoutCommentAreas($pages, $runtimeDeclarations, $runtimeEntityRecords, posts: false);
-        $composer = PostChrome::sharedCommentArea($pages);
+        $deviceOnlyCommentAreas = PostChrome::markDeviceOnlyCommentAreas($pages);
+        $composer = PostChrome::sharedCommentArea($pages, $deviceOnlyCommentAreas);
         // Detached template chrome still needs the source box's styles.
         $composerPart = null === $composer ? array() : array(array(
             'canonical_block_markup' => $composer['markup'],
@@ -922,7 +924,7 @@ final class SitePlanRun
         $hasGridAnchors = false;
         foreach (array_merge($pages, $templates, $parts) as $document) {
             $markup = $document['canonical_block_markup'] ?? $document['content'] ?? '';
-            if (str_contains($markup, 'blocks-engine-css-owned-grid') && str_contains($markup, 'blocks-engine-editor-carrier-box-')) {
+            if (str_contains($markup, EngineMarker::CSS_OWNED_GRID_CLASS) && str_contains($markup, EngineMarker::EDITOR_CARRIER_BOX_CLASS_PREFIX)) {
                 $hasGridAnchors = true;
                 break;
             }
