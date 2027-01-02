@@ -4867,6 +4867,6 @@ final class AuthorSelectorProjector
      */
     public function restingSourceElements(string $selector, array $parsed, AuthorStylesheetProjectionContext $context): array
     {
-        return $this->semanticPreparer->matchingSourceElements($context->authorStyles, $selector, $parsed);
+        return $context->selectorProjections->withoutOmittedElements($this->semanticPreparer->matchingSourceElements($context->authorStyles, $selector, $parsed));
     }
 }
