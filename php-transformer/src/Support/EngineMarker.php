@@ -35,6 +35,9 @@ use DOMElement;
  */
 final class EngineMarker
 {
+    /** Transient inline identity, consumed by script-hook projection. */
+    public const SCRIPT_HOOK_INLINE = 'data-blocks-engine-script-hook-inline';
+
     /** Internal, collision-allocated specificity tokens; punctuation determines weight. */
     public const SPECIFICITY_PREFIXES = array(
         'specificity' => 'be-t-',

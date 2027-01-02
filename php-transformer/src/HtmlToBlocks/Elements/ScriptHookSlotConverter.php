@@ -27,9 +27,9 @@ final class ScriptHookSlotConverter
     /** @return array<string,mixed>|null */
     public function emptySlot(DOMElement $element, string $tag): ?array
     {
-        if (!in_array($tag, array('img', 'div', 'section', 'ul', 'p', 'span'), true)
+        $heading = 1 === preg_match('/^h[1-6]$/D', $tag);
+        if ((!$heading && !in_array($tag, array('img', 'div', 'section', 'ul', 'p', 'span'), true))
             || 0 !== $element->childElementCount || '' !== trim($element->textContent)
-            || $this->scaffolding->isInertLiveRegionScaffolding($element)
             || $this->scaffolding->isCascadedMeasurementCopy($element)
             || $this->scaffolding->isOffCanvasMeasuringCopy($element)
             || $this->scaffolding->isReplacedMenuHolder($element)) {
@@ -48,10 +48,11 @@ final class ScriptHookSlotConverter
         $attrs = 'ul' === $tag && $this->layout->isCssOwnedGridElement($element)
             ? $this->layout->cssOwnedGridAttributes($element)
             : $this->styles->presentationAttributes($element, array(), array('text-align'));
-        if ('p' === $tag) {
+        if ($heading) $attrs['level'] = (int) $tag[1];
+        if ('p' === $tag || $heading) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), RichTextElementConverter::EMPTY_SOURCE_PARAGRAPH_CLASS);
         }
-        return $this->blocks->createBlock('ul' === $tag ? 'core/list' : 'core/paragraph', $attrs, array(), $element);
+        return $this->blocks->createBlock($heading ? 'core/heading' : ('ul' === $tag ? 'core/list' : 'core/paragraph'), $attrs, array(), $element);
     }
 
     /** @param array<string,mixed>|null $block */

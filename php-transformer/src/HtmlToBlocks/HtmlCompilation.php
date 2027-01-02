@@ -1907,6 +1907,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
+            // A bare text run in a flow container is already a synthetic
+            // paragraph. Keep its adjacent script-owned value in that line.
+            if (null !== $lineIndex && 'strong' === strtolower($child->tagName)
+                && null !== $this->scriptHookInlineSlot($child) && '' === trim($child->textContent) && 0 === $child->childElementCount) {
+                $content = BlockFactory::paragraphContent($blocks[$lineIndex]);
+                if (null !== $content) {
+                    $attrs = $blocks[$lineIndex]['attrs'];
+                    $attrs['content'] = $content . $this->richTextMaterializer->content($child, includeElement: true);
+                    $blocks[$lineIndex] = $this->blockFactory->rebuild($blocks[$lineIndex], $attrs);
+                    continue;
+                }
+            }
             $converted[] = array( $child, count($blocks) );
             if ( 'br' === strtolower($child->tagName) && null !== $lineIndex && $this->styleResolver->breakEndsInlineLine($child) ) {
                 $blocks[$lineIndex] = Elements\StandaloneBreakLowering::endLine($blocks[$lineIndex]);
@@ -2517,6 +2529,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if ( 'core/cover' === $name && $sourceElement instanceof DOMElement && in_array(CoverPattern::CONSUMED_BACKGROUND_CLASS, preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), true) ) {
             $this->session->authorSelectorProjectionState()->markConsumedCoverBackground($sourceElement->getNodePath() ?? '');
         }
+        // Keep native save markup valid; the existing render filter restores
+        // live-region semantics that core's block supports cannot serialize.
+        if ($sourceElement instanceof DOMElement && $this->scriptHooks?->retains($sourceElement)
+            && 0 === $sourceElement->childElementCount && '' === trim($sourceElement->textContent)
+            && Diagnostics\ScriptHookEvidence::isLiveRegion($sourceElement)
+            && in_array($name, array('core/group', 'core/paragraph', 'core/heading', 'core/list'), true)) {
+            foreach (array('aria-live', 'role', 'aria-atomic') as $attribute) {
+                if ($sourceElement->hasAttribute($attribute)) {
+                    $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][$attribute] = $sourceElement->getAttribute($attribute);
+                }
+            }
+        }
         // Control boxes transport source attributes through runtime metadata.
         // Forms must also keep their core/group identity for provider substitution;
         // their hidden state travels through the generic runtime attributes.
@@ -2782,13 +2806,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     /** Read lazily: closures built before the retention policy call it. */
     public function retainsEmptyRichTextInline(DOMElement $element): bool
     {
-        return ('span' === strtolower($element->tagName) && $this->scriptHooks?->retains($element))
+        return null !== $this->scriptHookInlineSlot($element)
             || $this->emptyVisualRetention->retainsEmptyRichTextInline($element);
     }
 
     public function isEmptyInlineFragmentTarget(DOMElement $element, bool $movesToBlock = false): bool
     {
         return $this->emptyVisualRetention->isEmptyInlineFragmentTarget($element, $movesToBlock);
+    }
+
+    public function scriptHookInlineSlot(DOMElement $element): ?int
+    {
+        return $this->scriptHooks?->inlineSlot($element);
     }
 
     public function richTextMarker(DOMElement $element): string

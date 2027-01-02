@@ -72,7 +72,7 @@ final class ScriptHookEvidence
             $reason = match (true) {
                 $inTemplate => 'template',
                 'dialog' === $tag && !$element->hasAttribute('open') => 'closed_dialog',
-                '' === $text && ($element->hasAttribute('aria-live') || in_array($attributes['role'] ?? '', array('status', 'alert', 'log'), true)) => 'inert_live_region_scaffolding',
+                '' === $text && !$this->addressed->contains($element) && self::isLiveRegion($element) => 'inert_live_region_scaffolding',
                 null !== $container => 'flattened_inline_text',
                 default => 'no_retained_element',
             };
@@ -109,7 +109,17 @@ final class ScriptHookEvidence
                 $named = self::namesSubject($subject);
                 $scope = '' === $root ? null : CssSelectorMatcher::parse($root);
                 $dialogScoped = in_array('dialog', array_column(array_slice($parsed['compounds'], 0, -1), 'type'), true);
-                if (!$named && null === $scope && !$dialogScoped) continue;
+                // A live region can name a specific empty format as its value,
+                // e.g. `.total strong`. A generic ancestor is not enough.
+                $scopedFormat = 'strong' === $subject['type'] && count($parsed['compounds']) > 1
+                    && self::namesSubject($parsed['compounds'][count($parsed['compounds']) - 2])
+                    && in_array(end($parsed['combinators']), array(' ', '>'), true);
+                $parentSelector = $parsed;
+                if ($scopedFormat) {
+                    array_pop($parentSelector['compounds']);
+                    array_pop($parentSelector['combinators']);
+                }
+                if (!$named && null === $scope && !$dialogScoped && !$scopedFormat) continue;
                 foreach (CssSelectorMatcher::filterMatching($elements, $parsed) as $element) {
                     if (null !== $scope) {
                         for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
@@ -119,7 +129,11 @@ final class ScriptHookEvidence
                     }
                     if (!$named) {
                         $dialog = SourceDom::ancestorElement($element, 'dialog');
-                        if (null === $dialog || (null !== $scope && !CssSelectorMatcher::matches($dialog, $scope)['matches'])) continue;
+                        $inDialog = null !== $dialog && (null === $scope || CssSelectorMatcher::matches($dialog, $scope)['matches']);
+                        $parent = $element->parentNode;
+                        $liveValue = $scopedFormat && $parent instanceof DOMElement && self::isLiveRegion($parent)
+                            && CssSelectorMatcher::matches($parent, $parentSelector)['matches'];
+                        if (!$inDialog && !$liveValue) continue;
                     }
                     $addressed[$element] = true;
                 }
@@ -138,6 +152,17 @@ final class ScriptHookEvidence
         return false;
     }
 
+    public static function isLiveRegion(DOMElement $element): bool
+    {
+        return $element->hasAttribute('aria-live') || in_array(SourceDom::role($element), array('status', 'alert', 'log'), true);
+    }
+
+    public function inlineSlot(DOMElement $element): ?int
+    {
+        return in_array(strtolower($element->tagName), array('span', 'strong'), true) && $this->retains($element)
+            ? $this->elements[$element] : null;
+    }
+
     public static function isStandaloneField(DOMElement $element): bool
     {
         return in_array(strtolower($element->tagName), array('input', 'select', 'textarea', 'output'), true)
@@ -147,7 +172,7 @@ final class ScriptHookEvidence
     public function retains(DOMElement $element): bool
     {
         if (!$this->addressed->contains($element) || !$this->elements->contains($element)) return false;
-        return !in_array($this->rows[$this->elements[$element]]['reason'], array('template', 'inert_live_region_scaffolding'), true);
+        return 'template' !== $this->rows[$this->elements[$element]]['reason'];
     }
 
     private static function textContainer(DOMElement $parent): ?DOMElement

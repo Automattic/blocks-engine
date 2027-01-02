@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifes
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 
 /** Decorate only the final saved markup, after all style and sharing decisions. */
@@ -88,8 +89,10 @@ final class ScriptHooks
                         // A list item or other text owner can split into multiple
                         // blocks. Allow an explicit inline identity outside the
                         // guessed owner, but only when its visible text agrees.
-                        if (null !== $scopeOffset && !$inScope && !self::identifiesInline($row, $node)) continue;
-                        $match = self::score($row, $anchor, $node, $published, $inScope);
+                        $slot = $node['attributes'][EngineMarker::SCRIPT_HOOK_INLINE] ?? null;
+                        if (null !== $slot && ($slot !== (string) $ordinal || $row['tag'] !== $node['tag'])) continue;
+                        if (null === $slot && null !== $scopeOffset && !$inScope && !self::identifiesInline($row, $node)) continue;
+                        $match = null !== $slot ? 5000 : self::score($row, $anchor, $node, $published, $inScope);
                         if ($inScope && $match > 0) $match += 3000;
                         // Keep the first equally good carrier, in document order.
                         if ($match <= $score) continue;
@@ -320,15 +323,26 @@ final class ScriptHooks
         return '<!-- wp:' . $token['name'] . ' ' . $json . ($token['self_closing'] ? ' /-->' : ' -->');
     }
 
+    private static function withoutInlineSlot(string $tag): string
+    {
+        return preg_replace('/\s' . EngineMarker::SCRIPT_HOOK_INLINE . '="\d+"/', '', $tag) ?? $tag;
+    }
+
     /** @param array<string,mixed> $plan @param array<string,mixed> $units @param array<string,mixed> $edits @return array<string,mixed> */
     private static function apply(array $plan, array $units, array $edits): array
     {
         $before = $after = $positions = $writes = array();
         $buttonClasses = $groupClasses = array();
         $tabHooks = false;
-        foreach ($edits as $key => $byNode) {
-            $unit = $units[$key];
+        foreach ($units as $key => $unit) {
+            $byNode = $edits[$key] ?? array();
+            if (!$byNode && !str_contains($unit['markup'], EngineMarker::SCRIPT_HOOK_INLINE)) continue;
             $changes = $tabClasses = array();
+            foreach ($unit['nodes'] as $node) {
+                if (!isset($node['attributes'][EngineMarker::SCRIPT_HOOK_INLINE])) continue;
+                $tag = $node['markup'];
+                $changes[$node['offset']] = array(strlen($tag), self::withoutInlineSlot($tag));
+            }
             foreach ($byNode as $index => $classes) {
                 $node = $unit['nodes'][$index];
                 $added = implode(' ', $classes);
@@ -345,10 +359,10 @@ final class ScriptHooks
                     $changes[$token['offset']] = array(strlen($token['token']), self::withBlockClasses($token, $added));
                 }
                 if ('' !== $node['markup']) {
-                    $tag = $node['markup'];
+                    $tag = $changes[$node['offset']][1] ?? $node['markup'];
                     $replacement = preg_replace('/(\sclass\s*=\s*)(["\'])(.*?)\2/is', '$1$2$3 ' . $added . '$2', $tag, 1, $count);
                     if (0 === $count) $replacement = preg_replace('/\s*\/?>$/', ' class="' . $added . '"$0', $tag);
-                    $changes[$node['offset']] = array(strlen($tag), $replacement ?? $tag);
+                    $changes[$node['offset']] = array(strlen($node['markup']), $replacement ?? $tag);
                 }
             }
             if ($tabClasses) {
