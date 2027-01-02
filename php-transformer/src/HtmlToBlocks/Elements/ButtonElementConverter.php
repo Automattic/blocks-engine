@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /** Converts buttons through search, image-carrier, and generic precedence. */
@@ -42,7 +43,7 @@ final class ButtonElementConverter implements ElementConverter
 
         // Bound dialog controls retain their native tree and source geometry,
         // even when an adjacent search form would otherwise replace them.
-        if ( SourceDom::isBoundCapturedDialogTrigger($element) && ( $element->hasAttribute(CaptureEvidence::DIALOG_TRIGGER_STATE) || '' === trim($element->textContent) ) ) {
+        if ( SourceDom::isBoundCapturedDialogTrigger($element) && ( $element->hasAttribute(CaptureEvidence::DIALOG_TRIGGER_STATE) || $element->hasAttribute(EngineMarker::WRAPPED_NATIVE_DIALOG_TRIGGER) || '' === trim($element->textContent) ) ) {
             return ConversionOutcome::handled($this->context->runtimeButton($element));
         }
 
