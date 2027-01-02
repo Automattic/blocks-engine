@@ -16,46 +16,22 @@ install_php() {
     composer --working-dir="$1" install --no-interaction --prefer-dist --no-progress
 }
 
-check_topology() (
-    # Match the topology matrix in .github/workflows/php-transformer.yml.
-    shards=4
-    baseline=tools/topology-diff/baseline.json
-    reports=$(mktemp -d)
-    trap 'rm -rf "$reports"' EXIT
-    trap 'exit 1' HUP INT TERM
-
-    set --
-    shard=1
-    # Bound each wait with the same time limit as the CI topology job.
-    while [ "$shard" -le "$shards" ]; do
-        COMPOSER_PROCESS_TIMEOUT=0 timeout -k 10s 30m composer topology-diff -- \
-            --shard "$shard/$shards" --baseline "$baseline" \
-            --output "$reports/shard-$shard.json" --top 0 > "$reports/shard-$shard.log" 2>&1 &
-        set -- "$@" "$!"
-        shard=$((shard + 1))
-    done
-
+# The pull request runs the whole suite and the topology comparison on GitHub,
+# and cannot land without them. A Cook runs what its change is likely to touch.
+related_php_tests() {
+    tests=$(mktemp)
+    (cd .. && sh scripts/cook-related-php-tests.sh "$base") > "$tests"
+    printf 'Related tests: %s\n' "$(wc -l < "$tests" | tr -d ' ')"
     failed=0
-    shard=1
-    regenerate="composer topology-diff -- --update-baseline $baseline"
-    for pid do
-        if wait "$pid"; then
-            printf 'Source topology shard %s/%s matches the baseline.\n' "$shard" "$shards"
-        else
+    while IFS= read -r test; do
+        if ! output=$(php -d memory_limit=2G "$test" 2>&1 < /dev/null); then
             failed=1
-            {
-                printf 'Source topology shard %s/%s failed:\n' "$shard" "$shards"
-                cat "$reports/shard-$shard.log" || :
-                if ! grep -Fq -- "$regenerate" "$reports/shard-$shard.log"; then
-                    printf 'To regenerate from php-transformer: %s\n' "$regenerate"
-                fi
-                printf '%s\n' 'Regenerating the baseline is right only when the change is intended and no score got worse.'
-            } >&2
+            printf 'FAILED %s\n%s\n' "$test" "$output" >&2
         fi
-        shard=$((shard + 1))
-    done
+    done < "$tests"
+    rm -f "$tests"
     return "$failed"
-)
+}
 
 php_package=false
 js_package=false
@@ -103,16 +79,15 @@ if "$php_package"; then
         fi
         composer lint:types
         composer test:lint
-        check_topology
-        composer test
+        composer test:parity
+        related_php_tests
     )
 fi
 if "$acceptance"; then
     php tests/contract/production-acceptance-matrix.php
 fi
-if "$solved" && ! "$php_package"; then
-    # The PHP suite already runs these contracts. For fixture-only changes,
-    # run the local compiler regressions without the CI-only SSI matrix.
+if "$solved"; then
+    # The local compiler regressions, without the CI-only SSI matrix.
     php php-transformer/tests/contract/branding-link-richtext-reset.php
     php php-transformer/tests/contract/inline-layout-carrier-child-combinator.php
     php php-transformer/tests/unit/design-system-usage-derivation.php
