@@ -882,6 +882,8 @@ final class ShellExtraction
             foreach ($regions as $regionIndex => $region) $documents[] = array('kind' => 'page', 'index' => $index, 'region_index' => $regionIndex, 'source_path' => (string) ($page['source_path'] ?? ''), 'markup' => $markup, 'region' => $region);
         }
         foreach ($parts as $index => $part) {
+            // The footer a lone page keeps for itself is one footer, not a repeated one.
+            if ('entry_shell' === ($part['placement']['kind'] ?? null) && !in_array('front-page', $part['placement']['template_slugs'] ?? array(), true)) continue;
             if ('footer' !== ($part['area'] ?? null) || 'inline_shared_shell' === ($part['placement']['kind'] ?? null) || in_array($part['provenance']['reason'] ?? null, array('responsive_variant_partition', 'route_device_bundle'), true)) continue;
             $markup = (string) ($part['canonical_block_markup'] ?? '');
             $regions = $this->footerContentRegions($markup, (string) ($part['source_path'] ?? ''), true);
@@ -1089,6 +1091,28 @@ final class ShellExtraction
         $before = substr($markup, 0, $candidate['offset']);
 
         return preg_match_all('/<section\b/', $before) > substr_count($before, '</section>');
+    }
+
+    /**
+     * Whether the page shows content after its footer (a call bar for phones).
+     * Dialogs and hidden layers take no place there.
+     *
+     * @param array<string,mixed> $candidate A shell candidate of this markup.
+     */
+    private function precedesContent(string $markup, array $candidate): bool
+    {
+        if ('footer' !== $candidate['area'] || !is_int($candidate['offset'] ?? null)) return false;
+        $end = $candidate['offset'] + strlen($candidate['markup']);
+        $nodes = ShellCandidateDiscovery::blockNodes($this->discovery->markupIndex($markup));
+        foreach ($nodes as $node) {
+            // Siblings of the footer and of the boxes around it.
+            if ($node['offset'] < $end || (null !== $node['parent'] && $nodes[$node['parent']]['offset'] >= $candidate['offset'])) continue;
+            $block = substr($markup, $node['offset'], $node['end'] - $node['offset']);
+            if (isset(json_decode($node['attributes'], true)['metadata']['blocksEngineRuntimeAttributes']['hidden'])
+                || ShellCandidateDiscovery::isCapturedModalDialogBlock($block) || ShellCandidateDiscovery::isOutOfFlowChrome($block)) continue;
+            return true;
+        }
+        return false;
     }
 
     /** @param array<int,array<string,mixed>> $pages @param array<string,true> $reservedSlugs @param array<int,array<string,mixed>> $runtimeDeclarations @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>} */
@@ -1337,7 +1361,8 @@ final class ShellExtraction
             // whole banner and only the other templates take the bar alone. The
             // same holds for a bar inside the opening section: taken out, it
             // stands above that section's background and adds its own height.
-            $keepsBanner = $singlePage && !$inlineShell && (isset($first['shared_leading']) || self::insideSection($pages[$cluster['indexes'][0]]['canonical_block_markup'], $first)) && null === $absorbed && null === $bindingHoist && !empty($pages[$cluster['indexes'][0]]['entrypoint']);
+            // Content behind a footer would end up before it in the same way.
+            $keepsBanner = $singlePage && !$inlineShell && (isset($first['shared_leading']) || self::insideSection($pages[$cluster['indexes'][0]]['canonical_block_markup'], $first) || $this->precedesContent($pages[$cluster['indexes'][0]]['canonical_block_markup'], $first)) && null === $absorbed && null === $bindingHoist && !empty($pages[$cluster['indexes'][0]]['entrypoint']);
             $beforeShells = array();
             foreach ($keepsBanner ? array() : $withoutShells as $index => $withoutShell) {
                 $beforeShells[$pages[$index]['source_path']] = $pages[$index]['canonical_block_markup'];
