@@ -3013,6 +3013,7 @@ final class AuthorSelectorProjector
         $bridgeAnchors = $this->hasLoweredAnchorCarrier($context->emittedMarkup);
         $bridgeSpans = $context->emits(EngineMarker::subjectTagClass('span'));
         $bridgeButtons = $context->emits(NativeButtonChrome::KEPT_BUTTON_CLASS);
+        $madeDetails = $context->emits(DisclosureControlPresentation::MADE_DETAILS_CLASS);
         if (($bridgeAnchors || $bridgeSpans || $bridgeButtons) && ! $parsed['supported']) {
             // Ancestor states are outside the matcher's static subset, but
             // tokenization still identifies each compound's leading type.
@@ -3053,6 +3054,12 @@ final class AuthorSelectorProjector
                     ? ':is(' . $native . ',:where(.' . $marker . '))'
                     : ':where(.' . $marker . ')' . $this->typeSpecificityShim($context);
                 $replacements[$typeSpan['start']] = array( 'end' => $typeSpan['end'], 'value' => $value );
+            } elseif ( $madeDetails && in_array(strtolower((string) $typeSpan['name']), array( 'details', 'summary' ), true) && ! ($typeSpan['negated'] ?? false) ) {
+                // A menu's drop-down can become core/details beside the page's
+                // own FAQ. The FAQ's tag rules must not reach it.
+                $native = substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']);
+                $made = '.' . DisclosureControlPresentation::MADE_DETAILS_CLASS . ('summary' === strtolower($native) ? '>*' : '');
+                $replacements[$typeSpan['start']] = array( 'end' => $typeSpan['end'], 'value' => $native . ':not(:where(' . $made . '))' );
             } elseif ( $bridgeAnchors && 'a' === strtolower((string) $typeSpan['name']) ) {
                 // Block-child links lower to groups but retain their source
                 // subject tag. Keep native anchors in the same arm: inline
