@@ -338,7 +338,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
 
     private const INLINE_LAYOUT_CARRIER_CLASS = AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS;
 
-    public const EMPTY_VISUAL_GROUP_CLASS = 'blocks-engine-empty-visual-group';
+    public const EMPTY_VISUAL_GROUP_CLASS = EngineMarker::EMPTY_VISUAL_GROUP_CLASS;
     /**
      * Marks a core/paragraph lowered from a margin-styled text-only div. The
      * source div has no user-agent block margins, but the emitted <p> would
@@ -365,11 +365,6 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     )
     {
         $this->sourceElementClassifier = new SourceElementClassifier();
-        $listStructure = new ListStructure(
-            $this->sourceElementClassifier,
-            fn (): HtmlTransformerSession => $this->session,
-            $this->authorDeclaredValuesAtAnyViewport(...)
-        );
         $commercePattern = $this->createCommercePattern();
         $this->sourceElementDescription = new SourceElementDescription($this->sourceElementClassifier, $commercePattern);
         $this->session = new HtmlTransformerSession($this->runtime, $this->sourceElementDescription);
@@ -498,6 +493,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->renderNeutral,
             $styledClassBoundaries,
             $this->generatedComponents
+        );
+        $listStructure = new ListStructure(
+            $this->sourceElementClassifier,
+            fn (): HtmlTransformerSession => $this->session,
+            $this->authorDeclaredValuesAtAnyViewport(...),
+            fn (DOMElement $element): bool => $this->emptyElementFootprint->hasEmptyVisualBlockDisplay($element, includeInline: false)
+                && $this->emptyVisualRetention->shouldPreserveEmptyVisualElement($element)
         );
         $this->inertScaffolding = new InertScaffoldingSuppressor(
             $this->styleResolver,

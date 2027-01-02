@@ -49,6 +49,14 @@ final class EngineMarker
      */
     public const ENGINE_OWNED_STYLESHEET_ROLE = 'engine-owned';
 
+    /** Fixed classes shared by converted block markup and editor styles. */
+    public const CSS_OWNED_GRID_CLASS = 'blocks-engine-css-owned-grid';
+    public const KEPT_BUTTON_CLASS = 'blocks-engine-kept-button';
+    public const EMPTY_VISUAL_GROUP_CLASS = 'blocks-engine-empty-visual-group';
+
+    /** Block metadata marking a visual box as editable content in a structured list. */
+    public const LIST_VISUAL_BOX_METADATA = 'blocksEngineListVisualBox';
+
     /** Compact output alias for CaptureEvidence::DEVICE_DOCUMENT. */
     public const DEVICE_SCOPE_ATTRIBUTE = 'data-be-d';
 

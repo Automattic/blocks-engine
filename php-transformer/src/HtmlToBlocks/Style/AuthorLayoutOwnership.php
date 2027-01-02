@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperCoalesce
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use DOMElement;
 
@@ -35,7 +36,7 @@ final class AuthorLayoutOwnership
     );
 
     public const CSS_OWNED_LAYOUT_CLASS = 'blocks-engine-css-owned-layout';
-    public const CSS_OWNED_GRID_CLASS = 'blocks-engine-css-owned-grid';
+    public const CSS_OWNED_GRID_CLASS = EngineMarker::CSS_OWNED_GRID_CLASS;
 
     public function __construct(
         private readonly StyleResolver $styleResolver,
