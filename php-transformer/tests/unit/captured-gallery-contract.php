@@ -141,4 +141,19 @@ $coexistReport['pages'][0]['components'][0]['states'][1]['evidence']['status'] =
 $coexistFiles['interaction-states.json'] = json_encode($coexistReport);
 $partial = (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => $coexistFiles))->toArray();
 $assert(array() === array_filter($partial['source_reports']['native_runtime_replacements'] ?? array(), static fn(array $proof): bool => 'data-blocks-engine-capture-disclosure-runtime' === $proof['attribute']), 'an incomplete gallery prevents an all-native disclosure retirement claim');
+$resting = require dirname(__DIR__) . '/fixtures/captured-gallery-resting-layout.php';
+foreach (array('files' => false, 'capture' => true) as $input => $captured) {
+    $result = (new ArtifactCompiler())->compile($resting[$input])->toArray();
+    $markup = $result['serialized_blocks'];
+    $assert(!str_contains($markup, 'wp:custom/authored-carousel'), "$input: the incomplete interaction stays ordinary blocks");
+    $assert(str_contains($markup, 'wp:heading') && str_contains($markup, '"blocksEngineRuntimeAttributes":{"hidden":""}'), "$input: the active heading is editable and inactive frames stay hidden when published");
+    $assert($captured === str_contains(json_encode($result['diagnostics']), 'captured_gallery_unbound_pagination'), "$input: only capture evidence triggers the fallback");
+    if ($captured) {
+        $assert(str_contains($markup, 'aria-pressed="true"') && str_contains($markup, 'aria-pressed="false"'), 'the pager keeps its resting attributes');
+        $assert(!str_contains($markup, CaptureEvidence::RESTING_GALLERY_PAGER), 'internal pager marker does not publish');
+        $tree = $visit($runtime->parseBlocks($markup));
+        $submenu = array_values(array_filter($tree, static fn (array $block): bool => 'core/navigation-submenu' === $block['blockName']));
+        $assert(1 === count($submenu) && 'Explore' === $submenu[0]['attrs']['label'] && str_contains($submenu[0]['attrs']['metadata']['blocksEngineNavigationAnchor']['submenuIcon'] ?? '', 'm4 6 6 7 6-7'), 'the submenu owns the original indicator once, as artwork rather than label text');
+    }
+}
 echo "Captured gallery producer/consumer contract passed\n";

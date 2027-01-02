@@ -227,6 +227,10 @@ final class CaptureEvidence
     public const GALLERY_SLOT = 'data-blocks-engine-capture-gallery-slot';
     /** Presence marks the gallery stage element. */
     public const GALLERY_STAGE = 'data-blocks-engine-capture-gallery-stage';
+    /** Internal projection marker: the captured gallery must remain ordinary blocks. */
+    public const RESTING_GALLERY = 'data-blocks-engine-capture-resting-gallery';
+    /** Internal projection marker: keep a resting pager's native button attributes. */
+    public const RESTING_GALLERY_PAGER = 'data-blocks-engine-capture-resting-gallery-pager';
     /** Integer index of one captured frame inside the gallery stage. */
     public const GALLERY_FRAME = 'data-blocks-engine-capture-gallery-frame';
     /** Integer initial frame of a gallery list. */

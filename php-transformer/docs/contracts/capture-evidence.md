@@ -172,6 +172,8 @@ See [Captured image galleries](../captured-galleries.md).
 | `data-blocks-engine-capture-gallery-sequence` | attribute | JSON frame sequence | The observed frame cycle. |
 | `data-blocks-engine-capture-gallery-slot` | attribute | integer | Image slot offset relative to the current frame. |
 | `data-blocks-engine-capture-gallery-stage` | attribute (flag) | ignored | The gallery stage. |
+| `data-blocks-engine-capture-resting-gallery` | internal attribute (flag) on the gallery root | ignored | Set by the transformer when the captured gallery has a stateful pager without slide bindings. Prevents later carousel recognition so the original stage lowers as plain blocks at rest. |
+| `data-blocks-engine-capture-resting-gallery-pager` | internal attribute (flag) on a pager button | ignored | Set by the transformer in the same fallback. Keeps the button's authored markup and state hooks; the marker itself is excluded from the button's source attributes. |
 | `data-blocks-engine-capture-gallery-frame` | attribute | integer | One captured frame inside the gallery stage; the gallery runtime toggles its `hidden` state. |
 | `data-blocks-engine-capture-gallery-initial` | attribute | integer | Initial frame of a gallery list. |
 | `data-blocks-engine-capture-gallery-display` | attribute | CSS `display` keyword | Observed display of a gallery item. |

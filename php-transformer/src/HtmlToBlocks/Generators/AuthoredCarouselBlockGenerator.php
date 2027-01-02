@@ -991,11 +991,11 @@ JS;
         // All callers, including flow-container dispatch, must leave static
         // hosts to ordinary content conversion. An ancestor must not combine
         // their media with controls belonging to a different carousel.
-        if ( $this->isStaticSingleSlideCarousel($element) ) {
+        if ( $element->hasAttribute(CaptureEvidence::RESTING_GALLERY) || $this->isStaticSingleSlideCarousel($element) ) {
             return null;
         }
         foreach ( $element->getElementsByTagName('*') as $candidate ) {
-            if ( $candidate instanceof DOMElement && $this->isStaticSingleSlideCarousel($candidate) ) {
+            if ( $candidate instanceof DOMElement && ($candidate->hasAttribute(CaptureEvidence::RESTING_GALLERY) || $this->isStaticSingleSlideCarousel($candidate)) ) {
                 return null;
             }
         }

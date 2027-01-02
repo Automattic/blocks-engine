@@ -326,7 +326,7 @@ JS;
         $candidates = array();
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
-            if ( self::isSourceAttributeName($name) ) {
+            if ( CaptureEvidence::RESTING_GALLERY_PAGER !== $name && self::isSourceAttributeName($name) ) {
                 $value = $attribute->nodeValue ?? '';
                 if ('href' === $name) {
                     if ('a' !== strtolower($element->tagName)) continue;

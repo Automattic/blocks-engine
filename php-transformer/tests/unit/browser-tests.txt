@@ -8,3 +8,4 @@ symbol-icon-proportions
 kept-tag-item
 decorative-line-phone-size
 picture-own-size-and-crop
+captured-gallery-resting-layout

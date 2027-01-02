@@ -45,6 +45,10 @@ final class ButtonElementConverter implements ElementConverter
             return ConversionOutcome::handled($this->context->runtimeButton($element));
         }
 
+        if ($element->hasAttribute(CaptureEvidence::RESTING_GALLERY_PAGER)) {
+            return ConversionOutcome::handled($this->context->runtimeButton($element));
+        }
+
         if ($roleButton) {
             if (!AuthoredButtonBlockGenerator::canRetainRoleButton($element)) return ConversionOutcome::unhandled();
             return ConversionOutcome::handled($this->context->runtimeButton($element));

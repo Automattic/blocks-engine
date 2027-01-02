@@ -661,10 +661,11 @@ final class CapturedDialogProjector
         $scriptBindings = new ScriptOccurrenceBindings($document);
         $diagnostics = array();
         $this->nativeGalleryPanels = array();
-        $galleryCount = $this->prepareGalleries($document, $states, $sourcePath, $diagnostics);
+        $restingGalleries = 0;
+        $galleryCount = $this->prepareGalleries($document, $states, $sourcePath, $diagnostics, $restingGalleries);
         $adoption = $this->adoptWiredPanels($document, $sourcePath, $states);
         $adopted = $adoption['triggers'];
-        $projected = $adoption['count'];
+        $projected = $adoption['count'] + $restingGalleries;
         $handledNavigationDropdown = false;
         foreach ($states as $state) {
             if ('gallery' === ($state['kind'] ?? '')) continue; // The verified in-place panels were adopted above.
@@ -776,7 +777,7 @@ final class CapturedDialogProjector
     }
 
     /** Consume viewport-scoped, observed image selection before the ordinary dialog adoption. */
-    private function prepareGalleries(DOMDocument $document, array $states, string $path, array &$diagnostics): int
+    private function prepareGalleries(DOMDocument $document, array $states, string $path, array &$diagnostics, int &$restingGalleries): int
     {
         $xpath = new DOMXPath($document);
         $count = 0;
@@ -799,6 +800,11 @@ final class CapturedDialogProjector
             $root = $roots->item(0);
             $stage = $xpath->query('.//*[@' . CaptureEvidence::GALLERY_STAGE . ']', $root)?->item(0);
             if (!$stage instanceof DOMElement) continue;
+            if (CapturedGalleryRestingLayout::restoreIfUnbound($root, $stage)) {
+                ++$restingGalleries;
+                $diagnostics[] = $this->diagnostic('captured_gallery_unbound_pagination', 'warning', 'The captured gallery has a stateful pager without captured slide bindings. Its resting layout was kept without native carousel controls.', array('source_path' => $path));
+                continue;
+            }
             $stage->setAttribute('role', 'list');
             foreach ($stage->childNodes as $item) if ($item instanceof DOMElement) $item->setAttribute('role', 'listitem');
             ++$count;
