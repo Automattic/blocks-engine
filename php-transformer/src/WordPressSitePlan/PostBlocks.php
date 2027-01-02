@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
@@ -54,7 +55,7 @@ final class PostBlocks
         foreach (HtmlMarkupParser::htmlMarkupNodes($slice) as $node) if ('a' === ($node['name'] ?? '') && is_string($node['attributes']['class'] ?? null)) $attrs['metadata']['blocksEngineLinkClass'] = $node['attributes']['class'];
         $wrappers = $linked ? self::linkedTextWrappers($slice) : array();
         if (array() !== $wrappers) $attrs['metadata']['blocksEngineTitleWrappers'] = $wrappers;
-        self::keepBlockVisibility($attrs, $blockAttrs);
+        self::keepDeviceMetadata($attrs, $blockAttrs);
         return '<!-- wp:post-title' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' /-->';
     }
 
@@ -112,7 +113,7 @@ final class PostBlocks
         if (null !== $format && 1 === preg_match('~^(?:\\\\.|[^\\\\M])*+M~', $format) && mb_strtolower($text, 'UTF-8') === $text) {
             $attrs['metadata'][ListingReadMoreProjection::LOWERCASE_DATE] = true;
         }
-        self::keepBlockVisibility($attrs, $blockAttrs);
+        self::keepDeviceMetadata($attrs, $blockAttrs);
         $encoded = array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs);
         return '<!-- wp:post-date' . $encoded . ' /-->';
     }
@@ -385,7 +386,7 @@ final class PostBlocks
         }
         $classes = array_values(array_filter(preg_split('/\s+/', (string) ($source['className'] ?? '')) ?: array(), static fn(string $class): bool => '' !== $class && 'is-resized' !== $class));
         if (array() !== $classes) $attrs['className'] = implode(' ', $classes);
-        self::keepBlockVisibility($attrs, $source);
+        self::keepDeviceMetadata($attrs, $source);
         return '<!-- wp:post-featured-image ' . BlockAttributes::encode($attrs) . ' /-->';
     }
 
@@ -578,9 +579,26 @@ final class PostBlocks
      * @param array<string,mixed> $attrs
      * @param array<string,mixed> $source
      */
-    private static function keepBlockVisibility(array &$attrs, array $source): void
+    private static function keepDeviceMetadata(array &$attrs, array $source): void
     {
-        if (isset($source['metadata']['blockVisibility'])) $attrs['metadata']['blockVisibility'] = $source['metadata']['blockVisibility'];
+        foreach (self::deviceMetadata($source) as $name => $value) $attrs['metadata'][$name] = $value;
+    }
+
+    /**
+     * What a source block states per device: where it shows, and the classes
+     * and inline style each captured device gives its element. A dynamic block
+     * in its place renders that element, so it states the same.
+     *
+     * @param array<string,mixed> $source
+     * @return array<string,mixed>
+     */
+    public static function deviceMetadata(array $source): array
+    {
+        $metadata = $source['metadata'] ?? array();
+        $runtime = is_array($metadata['blocksEngineRuntimeAttributes'] ?? null) ? $metadata['blocksEngineRuntimeAttributes'] : array();
+        $states = array_intersect_key($runtime, array(CaptureEvidence::DEVICE_CLASS => true, CaptureEvidence::DEVICE_INLINE => true));
+
+        return array_filter(array('blockVisibility' => $metadata['blockVisibility'] ?? null, 'blocksEngineRuntimeAttributes' => $states ?: null), static fn($value): bool => null !== $value);
     }
 
     /**
