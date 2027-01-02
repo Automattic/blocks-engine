@@ -85,6 +85,11 @@ foreach (array_merge($collapsed['pages'], $collapsed['template_parts']) as $unit
 // other device copy only its place.
 $bootstrap = array_column($collapsed['writes'], 'payload', 'target_path')['functions.php']['data'];
 $assert(str_contains($bootstrap, "'blocks-engine-comment-area'") && str_contains($bootstrap, '.comment-composer-launcher'), 'The generated theme ships the comments runtime and names the published launcher class.');
+// The editor runs no launcher script: there the form waits until the comments are selected.
+$editorRule = '/:root \\.editor-styles-wrapper \\.comment-composer-launcher>:is\\(\\.wp-block-comments,\\.wp-block-template-part\\):not\\(\\.is-selected,\\.has-child-selected\\) :is\\(\\.wp-block-post-comments-form:not\\(\\.is-selected\\),p\\.wp-block-comment-template\\)\\{display:none\\}/';
+$assert(1 === preg_match($editorRule, $bootstrap), 'The editor shows the launcher alone, as a visitor first meets it.');
+$expandedBootstrap = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'] ?? '';
+$assert('' !== $expandedBootstrap && 1 !== preg_match($editorRule, $expandedBootstrap), 'A composer without a launcher keeps its form in the editor.');
 $filters = array();
 function add_filter(string $hook, callable $callback): void { $GLOBALS['filters'][$hook][] = $callback; }
 function add_action(string $hook, callable $callback): void {}
