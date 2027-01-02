@@ -3,10 +3,11 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { wordpressBrowserRoot } from '../fixtures/wordpress-browser-root.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../../tools/visual-parity/node_modules/playwright/index.mjs');
-const wordpress = process.env.WORDPRESS_ROOT || path.join(process.env.RUNNER_TEMP || '.', 'wordpress');
-const fixture = fileURLToPath(new URL('./visual-content-editor-parity-fixture.php', import.meta.url));
+const wordpress = wordpressBrowserRoot();
+const fixture = fileURLToPath(new URL('../fixtures/visual-content-editor-parity-fixture.php', import.meta.url));
 const packages = JSON.parse(execFileSync('php', ['-r', 'echo json_encode(require $argv[1]);', path.join(wordpress, 'wp-includes/assets/script-loader-packages.php')], { encoding: 'utf8' }));
 const vendors = { react: [], 'react-dom': ['react'], 'react-jsx-runtime': ['react'], moment: [], lodash: [], 'wp-polyfill': [] };
 const scripts = new Set();

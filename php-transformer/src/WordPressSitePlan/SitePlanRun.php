@@ -919,7 +919,15 @@ final class SitePlanRun
         ['assets' => $assets, 'writes' => $assetWrites, 'pages' => $pages] = PostContentClass::withoutUnsourcedMatches($assets, $assetWrites, $pages, $templates, $rootDocuments, array_column($this->initialDocuments, 'html', 'source_path'));
         // The editor keeps the element a framed slot omits, so it loads
         // guarded copies.
-        ['assets' => $assets, 'writes' => $assetWrites, 'copies' => $editorCopies] = EditorCanvasStylesheets::withContentCopies($assets, $assetWrites, $templates);
+        $hasGridAnchors = false;
+        foreach (array_merge($pages, $templates, $parts) as $document) {
+            $markup = $document['canonical_block_markup'] ?? $document['content'] ?? '';
+            if (str_contains($markup, 'blocks-engine-css-owned-grid') && str_contains($markup, 'blocks-engine-editor-carrier-box-')) {
+                $hasGridAnchors = true;
+                break;
+            }
+        }
+        ['assets' => $assets, 'writes' => $assetWrites, 'copies' => $editorCopies] = EditorCanvasStylesheets::withContentCopies($assets, $assetWrites, $templates, $hasGridAnchors);
         $tokens = array_merge($tokens, $this->tokens($editorCopies));
         // The route and editor passes have finished reading individual arms.
         // Factor the actual delivery bytes, including specialized route copies.

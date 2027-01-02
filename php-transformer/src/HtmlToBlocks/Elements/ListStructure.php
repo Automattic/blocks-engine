@@ -224,6 +224,7 @@ final class ListStructure
 
     public function listContainsStructuralItemContent(DOMElement $list): bool
     {
+        $inlineItems = array();
         foreach ( $this->listMemberElements($list) as $child ) {
             if ( ! $child instanceof DOMElement || 'li' !== strtolower($child->tagName) ) {
                 // A source that puts content directly in a list still renders
@@ -258,6 +259,10 @@ final class ListStructure
                 $content->removeChild($nestedList);
             }
 
+            if ( null === $paragraph ) {
+                $inlineItems[] = $child;
+            }
+
             $hasInlineImages = $this->flowsImagesWithText($child, $content);
             foreach ( $content->getElementsByTagName('*') as $descendant ) {
                 if ( ! $descendant instanceof DOMElement ) {
@@ -271,6 +276,14 @@ final class ListStructure
                 if ( 'a' !== $tagName && 'br' !== $tagName && ! $this->sourceElementClassifier->isInlineContentElement($tagName) ) {
                     return true;
                 }
+            }
+        }
+
+        // Only inspect lists that would otherwise use Core List Item. Its
+        // editable wrapper collapses multiple layout items into one box.
+        foreach ( $inlineItems as $item ) {
+            if ( $this->hasSeparateInlineLayoutItems($item) ) {
+                return true;
             }
         }
 
@@ -310,6 +323,53 @@ final class ListStructure
         }
 
         return true;
+    }
+
+    private function hasSeparateInlineLayoutItems(DOMElement $item): bool
+    {
+        if ( null === $this->declaredValues ) {
+            return false;
+        }
+        $children = array();
+        foreach ( $item->childNodes as $child ) {
+            if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array( 'ul', 'ol', 'menu', 'br' ), true) ) {
+                $children[] = $child;
+            } elseif ( $child instanceof DOMText && '' !== trim($child->data) ) {
+                return false;
+            }
+        }
+        if ( count($children) < 2 ) {
+            return false;
+        }
+        $layout = ($this->declaredValues)($item, array( 'display', 'flex-direction', 'flex-flow', 'flex-wrap' ));
+        $display = array_map(CssValueInspector::comparable(...), $layout['display'] ?? array());
+        $grid = array_intersect($display, array( 'grid', 'inline-grid', 'block grid', 'inline grid' ));
+        $flex = array_intersect($display, array( 'flex', 'inline-flex', 'block flex', 'inline flex' ));
+        // Stay conservative when the authored flex direction stacks items
+        // or the author allows them to wrap into a stack.
+        $flow = array_merge($layout['flex-direction'] ?? array(), $layout['flex-flow'] ?? array(), $layout['flex-wrap'] ?? array());
+        $mayStack = array_filter($flow, static fn (string $value): bool => 1 === preg_match('/\b(?:column|wrap)(?:-reverse)?\b/i', CssValueInspector::withoutImportant($value)));
+        if ( array() === $grid && ( array() === $flex || array() !== $mayStack ) ) {
+            return false;
+        }
+
+        $count = 0;
+        foreach ( $children as $child ) {
+            if ( $child->hasAttribute('hidden') || ! $child->hasChildNodes() ) {
+                // Painted empty leaves already have their own lowering path.
+                continue;
+            }
+            $box = ($this->declaredValues)($child, array( 'position', 'display' ));
+            if ( array_intersect(array_map(CssValueInspector::comparable(...), $box['position'] ?? array()), array( 'absolute', 'fixed' ) )
+                || array_intersect(array_map(CssValueInspector::comparable(...), $box['display'] ?? array()), array( 'none', 'contents' ) ) ) {
+                continue;
+            }
+            if ( ++$count > 1 ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Whether the author makes the item a flex, grid or other container at any viewport. */
