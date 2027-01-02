@@ -5,7 +5,7 @@ declare(strict_types=1);
  * A device variant's wrapper states custom properties in its style attribute.
  * As a Group it states them in a generated rule, which has to win and lose
  * against the same author rules as the attribute did. Writes the source page
- * and the rendered one for device-variant-custom-properties-browser.mjs.
+ * and the rendered one for tests/unit/device-variant-custom-properties-browser.mjs.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';

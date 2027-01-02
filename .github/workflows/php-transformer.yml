@@ -257,10 +257,6 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-panel-backdrop-browser.mjs
 
-      - name: Verify a device variant's Group keeps the custom properties of its style attribute
-        working-directory: php-transformer
-        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/device-variant-custom-properties-browser.mjs
-
       - name: Verify a captured button shows and focuses a field already in the page
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/field-reveal-browser.mjs

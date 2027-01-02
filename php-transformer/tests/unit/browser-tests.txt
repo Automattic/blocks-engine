@@ -21,3 +21,4 @@ device-image-editor-selection
 device-image-editor-size-container
 editor-block-text-lines
 visual-content-editor-parity
+device-variant-custom-properties
