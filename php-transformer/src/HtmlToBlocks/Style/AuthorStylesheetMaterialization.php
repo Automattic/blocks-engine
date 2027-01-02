@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\EditorCanvasBodyBackground;
 use Automattic\BlocksEngine\PhpTransformer\Css\TemplatePartStickyContainment;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormDispatcher;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 
 /**
@@ -169,8 +170,9 @@ final class AuthorStylesheetMaterialization
         }
         $afterAuthorCss->add(CascadeLayer::SOURCE_BOX_MODEL_RESTATEMENT, $contentBoxSupportCss);
         $addsPicture = NativeImageLeafPresentation::addsPicture($serializedBlocks);
+        $replaysPicture = $addsPicture || NativeImageLeafPresentation::replaysPicture($serializedBlocks);
         $geometryCss = $this->styleResolver->generatedGeometryCss($serializedBlocks);
-        if ( $addsPicture ) {
+        if ( $replaysPicture ) {
             $geometryCss = NativeImageLeafPresentation::reachingReplayedPictures($geometryCss);
         }
         if ( '' !== $geometryCss ) {
@@ -188,6 +190,8 @@ final class AuthorStylesheetMaterialization
         if ( $addsPicture ) {
             $engineResetParts = array_map(NativeImageLeafPresentation::reachingReplayedPictures(...), $engineResetParts);
             $engineResetParts[] = NativeImageLeafPresentation::replayedPictureRelayCss();
+        } elseif ( $replaysPicture ) {
+            $engineResetParts[] = NativeImageLeafPresentation::authoredPictureRelayCss();
         }
         $engineResetStart = count($beforeAuthorCssParts);
         array_push($beforeAuthorCssParts, ...$engineResetParts);
@@ -389,7 +393,16 @@ final class AuthorStylesheetMaterialization
         // the source span a marker replaces, and below any author class rule
         // wherever its stylesheet lands. A captured document can keep author
         // styles in its own <head>, ahead of this before-author asset.
-        return 'html mark:where([style*="--blocks-engine-richtext-marker:"]){background-color:transparent;color:inherit}';
+        $marker = '[style*="--blocks-engine-richtext-marker:"]';
+        $box = '.' . RichTextMaterializer::INLINE_BUTTON_BOX_CLASS;
+        if ( ! str_contains($this->emittedStyleMarkup, RichTextMaterializer::INLINE_BUTTON_BOX_CLASS) ) {
+            return 'html mark:where(' . $marker . '){background-color:transparent;color:inherit}';
+        }
+
+        $css = 'html mark:where(' . $marker . ':not(' . $box . ')){background-color:transparent;color:inherit}';
+        // Supply the native resting box below every projected author arm.
+        $css .= ':where(mark' . $box . '){display:inline-block;box-sizing:border-box;text-align:center;background-color:buttonface;color:buttontext;border:2px outset buttonborder;padding:2px 6px;font:400 13.3333px Arial}';
+        return $css;
     }
 
     /**

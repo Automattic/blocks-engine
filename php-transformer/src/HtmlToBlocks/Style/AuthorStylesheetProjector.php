@@ -144,11 +144,12 @@ final class AuthorStylesheetProjector
         $clips = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgDefinitionClips::replacements($context->authorStyles->sourceBody(), $this->styleResolver);
         $deviceClassButtonBox = new DeviceClassButtonBox($this->selectors, $context);
         $deviceClassLayout = new DeviceClassLayout(self::formElements($context->authorStyles->sourceBody()));
+        $projectedRules = $this->projectedRules($context);
         $projected = ( new CssStylesheetTransformer() )->transformStyleRules(
             $stylesheet,
-            function (string $prelude, string $body, array $ancestors = array()) use ($context, $outerConditions, $clips, $navigationRoots, $layoutSubjects, $deviceClassButtonBox, $deviceClassLayout, &$bridges, &$navigationHosts): string {
+            function (string $prelude, string $body, array $ancestors = array()) use ($context, $projectedRules, $outerConditions, $clips, $navigationRoots, $layoutSubjects, $deviceClassButtonBox, $deviceClassLayout, &$bridges, &$navigationHosts): string {
                 $body = StateColorOwnership::projectedBody($prelude, $body, $context->selectorProjections);
-                $css = $this->projectStyleRule($prelude, \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgDefinitionClips::rewrite($body, $clips), $context, self::ancestorsAreConditional($ancestors), $ancestors, $outerConditions);
+                $css = $this->projectStyleRuleOnce($prelude, \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgDefinitionClips::rewrite($body, $clips), $context, $ancestors, $outerConditions, $projectedRules);
                 $css = $this->withProviderFieldWrapperHeight($prelude, $css, $context);
                 $css = $this->layoutDisplayRules($css, $layoutSubjects);
                 $css .= $this->runtimeCommentControlRule($prelude, $body, $context);
@@ -635,6 +636,61 @@ final class AuthorStylesheetProjector
         }
 
         return false;
+    }
+
+    /**
+     * Projected rules of one document, by how they were projected and by their
+     * text and conditions.
+     *
+     * @var \WeakMap<AuthorStyleAnalysis, \ArrayObject<string, \ArrayObject<string, array{css: string, bindings: ProjectedSelectorBindings}>>>|null
+     */
+    private ?\WeakMap $projectedRules = null;
+
+    /** @return \ArrayObject<string, array{css: string, bindings: ProjectedSelectorBindings}> */
+    private function projectedRules(AuthorStylesheetProjectionContext $context): \ArrayObject
+    {
+        $manner = (int) $context->keepAuthorClassSelectors . (int) $context->onlyMatchedRules . (int) $context->nativeDocumentContext . hash('xxh128', $context->emittedMarkup);
+        $this->projectedRules ??= new \WeakMap();
+        $document = $this->projectedRules[$context->authorStyles] ??= new \ArrayObject();
+
+        return $document[$manner] ??= new \ArrayObject();
+    }
+
+    /**
+     * A page often loads one rule in several stylesheets, such as one per
+     * captured device. Its projection reads the whole analyzed cascade, not
+     * the stylesheet it stands in, so it is worked out once. Each stylesheet
+     * still gets the rule and its selector bindings.
+     *
+     * @param list<string> $ancestors
+     * @param list<string> $outerConditions
+     * @param \ArrayObject<string, array{css: string, bindings: ProjectedSelectorBindings}> $projected
+     */
+    private function projectStyleRuleOnce(string $prelude, string $body, AuthorStylesheetProjectionContext $context, array $ancestors, array $outerConditions, \ArrayObject $projected): string
+    {
+        $key = implode("\0", array( $prelude, $body, implode("\1", $ancestors), implode("\1", $outerConditions) ));
+        $known = $projected[$key] ?? null;
+        if ( null !== $known ) {
+            $context->bindings->add($known['bindings']);
+
+            return $known['css'];
+        }
+        $recorded = $context->evidence->projectionRecordCount();
+        $bindings = $context->bindings;
+        $context->bindings = new ProjectedSelectorBindings();
+        try {
+            $css = $this->projectStyleRule($prelude, $body, $context, self::ancestorsAreConditional($ancestors), $ancestors, $outerConditions);
+            // A restatement keeps its place among the others, and a finding
+            // counts each time.
+            if ( ! $this->contentBoxRestated && $recorded === $context->evidence->projectionRecordCount() ) {
+                $projected[$key] = array( 'css' => $css, 'bindings' => $context->bindings );
+            }
+        } finally {
+            $bindings->add($context->bindings);
+            $context->bindings = $bindings;
+        }
+
+        return $css;
     }
 
     /** @param list<string> $ancestors @param list<string> $outerConditions */
@@ -2505,7 +2561,7 @@ final class AuthorStylesheetProjector
     private function isButtonLinkLayoutProperty(string $property): bool
     {
         return 'display' === $property
-            || 'gap' === $property
+            || in_array($property, array( 'gap', 'row-gap', 'column-gap' ), true)
             || str_starts_with($property, 'flex-')
             || str_starts_with($property, 'align-')
             || str_starts_with($property, 'justify-')
@@ -4621,6 +4677,7 @@ final class AuthorStylesheetProjector
         }
         $arms = array();
         $weighed = array();
+        $namesImage = false;
         foreach ( $selectors as $selector ) {
             $parsed = $context->sourceStyles->parsedSelector($selector);
             if ( ! $parsed['supported']
@@ -4637,6 +4694,7 @@ final class AuthorStylesheetProjector
             if ( array() === $paths ) {
                 continue;
             }
+            $namesImage = $namesImage || '*' !== ($selector[(int) ($parsed['rightmost_compound_span']['start'] ?? 0)] ?? '');
             $leaves = CssValueSplitter::splitTopLevel($this->selectors->projectImageSelector($selector, $parsed, $context), array(','));
             foreach ( array_intersect_key($leaves, $paths) as $leaf ) {
                 $this->pushScopedImageArm($arms, $selector, trim($leaf), $context);
@@ -4645,6 +4703,11 @@ final class AuthorStylesheetProjector
         }
         if ( array() === $arms ) {
             return '';
+        }
+        // `.scene > *` still matches the figure, which it takes out of the flow.
+        // Placed a second time, the image would leave that figure empty.
+        if ( ! $namesImage ) {
+            $look = array_filter($look, static fn (string $property): bool => ! NativeImageLeafPresentation::isPositioningProperty($property), ARRAY_FILTER_USE_KEY);
         }
         // Size and crop outrank core's own image rules. Paint has none to
         // outrank, so it keeps the authored weight and other rules can win.

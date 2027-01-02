@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -37,7 +39,8 @@ final class InlineContentElementConverter implements ElementConverter
         private readonly SourceBlockAttributeProjector $sourceAttributes,
         private readonly ?PositionedImageFrameLowering $imageFrames = null,
         /** @var (\Closure(DOMElement, array<string, mixed>): ?array<string, mixed>)|null */
-        private readonly ?\Closure $foldedInlineWrapper = null
+        private readonly ?\Closure $foldedInlineWrapper = null,
+        private readonly ?AuthorLayoutOwnership $authorLayout = null
     ) {
     }
 
@@ -91,6 +94,15 @@ final class InlineContentElementConverter implements ElementConverter
             return ConversionOutcome::handled($framedImage);
         }
 
+        if ( null !== $this->authorLayout && $this->authorLayout->hasIndependentControlItems($element) ) {
+            return ConversionOutcome::handled($this->createBlock->createBlock(
+                'core/group',
+                $this->authorLayout->cssOwnedGroupAttributes($element),
+                $this->context->convertChildren($element, $fallbacks),
+                $element
+            ));
+        }
+
         // Captured markup can place flow content inside an inline wrapper. A
         // native group retains that wrapper's presentation while its children
         // follow their own semantic conversion paths. A button holding flow
@@ -125,6 +137,27 @@ final class InlineContentElementConverter implements ElementConverter
                 return ConversionOutcome::handled($this->createBlock->createBlock('core/paragraph', array('content' => SourceDom::outerHtml($element)), array(), $element));
             }
             return ConversionOutcome::handled($this->createBlock->htmlPreservationBlock($element));
+        }
+
+        // A select needs native option markup, not the concatenated text of
+        // all its options. In running text preserve the line as a fragment,
+        // as paragraph conversion already does for data-entry controls.
+        if ( 0 < $element->getElementsByTagName('select')->length ) {
+            return ConversionOutcome::handled($this->createBlock->htmlPreservationBlock($element));
+        }
+
+        // Prepare controls in a text run before the paragraph sanitizer unwraps
+        // their tags. Leave textless artwork to the native control path below.
+        if ( ( 0 < $element->getElementsByTagName('button')->length || 0 < $element->getElementsByTagName('label')->length )
+            && $this->runtime->hasVisibleText(SourceDom::outerHtml($element)) ) {
+            $content = $this->richTextMaterializer->content($element, array(), true);
+            $lowered = $this->richTextMaterializer->contentWithInlineSafeButtonsLowered($element, $content) ?? $content;
+            if ( str_contains($lowered, RichTextMaterializer::INLINE_BUTTON_BOX_CLASS) || str_contains($lowered, RichTextMaterializer::INLINE_LABEL_BOX_CLASS) ) {
+                $lowered = $this->richTextMaterializer->contentWithMaterializedSvgImages($element, $lowered);
+                if ( null !== $lowered && ! $this->richTextMaterializer->requiresHtmlFallbackForElement($element, $lowered) ) {
+                    return ConversionOutcome::handled($this->sourceElementParagraph($element, $lowered, true));
+                }
+            }
         }
 
         $inlineSvgTextGroup = $this->context->inlineSvgTextGroupBlock($element);

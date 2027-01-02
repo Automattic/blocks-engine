@@ -12,12 +12,30 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $globalZeroBoxRules = array();
 
-    public function registerGlobalZeroBox(string $marker, string $declarations): void
+    /**
+     * The shared class that zeroes these sides of a block's padding or margin.
+     *
+     * @param list<string> $sides In the order top, right, bottom, left.
+     */
+    public function globalZeroBoxMarker(string $blockName, string $box, array $sides): string
     {
+        $all = 4 === count($sides);
+        $marker = 'blocks-engine-zero-' . str_replace('/', '-', $blockName) . '-' . $box . ($all ? '' : '-' . implode('', array_map(static fn(string $side): string => $side[0], $sides)));
+        $this->globalZeroBoxes[$marker] = array('block' => $blockName, 'box' => $box, 'sides' => $sides);
         // Beat core block margins and layout block-gap selectors, but let
         // nonzero inline instance values continue to override the shared reset.
-        $this->globalZeroBoxRules[$marker] = 'body .' . $marker . '.' . $marker . '{' . $declarations . '}';
+        $this->globalZeroBoxRules[$marker] = 'body .' . $marker . '.' . $marker . '{' . ($all ? $box . ':0' : implode(';', array_map(static fn(string $side): string => $box . '-' . $side . ':0', $sides))) . '}';
+        return $marker;
     }
+
+    /** @return array{block: string, box: string, sides: list<string>}|null What such a class zeroes. */
+    public function globalZeroBox(string $marker): ?array
+    {
+        return $this->globalZeroBoxes[$marker] ?? null;
+    }
+
+    /** @var array<string, array{block: string, box: string, sides: list<string>}> */
+    private array $globalZeroBoxes = array();
 
     /** @var array<string, string> */
     private array $nativeSearchTriggerRules = array();

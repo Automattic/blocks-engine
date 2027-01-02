@@ -384,6 +384,14 @@ final class ImageBoxResolver
         return $desktop !== $mobile || $this->authorViewport->differsByCaptureDevice($image, $property);
     }
 
+    public function hasUnconditionalDeclaration(DOMElement $image, string $property): bool
+    {
+        foreach ($this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
+            if ($property === ($rule['property'] ?? '') && $this->ruleHoldsAtEveryViewport($rule)) return true;
+        }
+        return false;
+    }
+
     /**
      * Whether every rule for this property states the value an unconditional
      * rule states too, so its conditions change nothing (a builder's

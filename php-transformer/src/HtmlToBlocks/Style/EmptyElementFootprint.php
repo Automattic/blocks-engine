@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -25,7 +26,7 @@ final class EmptyElementFootprint
         foreach ( $properties as $property ) {
             if ( ! isset($declarations[$property]) ) continue;
             $value = $this->styleResolver->customProperties->resolve($declarations[$property], $element);
-            if ( $this->sourceElementClassifier->isPositiveCssLength($value) ) return true;
+            if ( $this->isPositiveLength($value) ) return true;
             // Percentage padding sizes even a childless box: its reference is
             // the containing block's width, not this element's content height.
             // Do not broaden definite-length checks (e.g. grid tracks) globally.
@@ -36,6 +37,23 @@ final class EmptyElementFootprint
         }
         return false;
     }
+
+    /** A `clamp()`, `min()` or `max()` of lengths is positive when its result is. */
+    private function isPositiveLength(string $value): bool
+    {
+        if ( 1 !== preg_match('/^(clamp|min|max)\((.*)\)$/is', trim($value), $function) ) {
+            return $this->sourceElementClassifier->isPositiveCssLength($value);
+        }
+        $arguments = CssValueSplitter::splitTopLevel($function[2], array( ',' ));
+        $positive = array_filter($arguments, $this->isPositiveLength(...));
+
+        return match ( strtolower($function[1]) ) {
+            'clamp' => isset($positive[0]) || isset($positive[1], $positive[2]),
+            'min' => array() !== $arguments && count($positive) === count($arguments),
+            'max' => array() !== $positive,
+        };
+    }
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly SourceElementClassifier $sourceElementClassifier,
