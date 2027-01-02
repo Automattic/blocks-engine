@@ -180,6 +180,9 @@ final class SourceElementClassifier
                 $definitionSvgs[$id] = $svg;
             }
         }
+        if ( array() === $definitions ) {
+            return false;
+        }
 
         foreach ( $candidates as $candidate ) {
             if ( $this->nearestAncestorSvg($candidate) instanceof DOMElement ) {
