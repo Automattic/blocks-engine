@@ -33,6 +33,24 @@ related_php_tests() {
     return "$failed"
 }
 
+# A changed browser test is the proof of most visual fixes.
+changed_browser_tests() {
+    tests=$(mktemp)
+    { git diff --name-only --no-renames --relative --diff-filter=d "$base" -- 'tests/unit/*-browser.mjs' 'tests/contract/*-browser.mjs'
+      git ls-files --others --exclude-standard -- 'tests/unit/*-browser.mjs' 'tests/contract/*-browser.mjs'; } | sort -u > "$tests"
+    printf 'Changed browser tests: %s\n' "$(wc -l < "$tests" | tr -d ' ')"
+    failed=0
+    if [ -s "$tests" ]; then
+        npm ci --prefix tools/visual-parity --no-audit --no-fund
+        (cd tools/visual-parity && npx playwright install chromium)
+        while IFS= read -r test; do
+            PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node "$test" < /dev/null || { failed=1; printf 'FAILED %s\n' "$test" >&2; }
+        done < "$tests"
+    fi
+    rm -f "$tests"
+    return "$failed"
+}
+
 php_package=false
 js_package=false
 figma_package=false
@@ -81,6 +99,7 @@ if "$php_package"; then
         composer test:lint
         composer test:parity
         related_php_tests
+        changed_browser_tests
     )
 fi
 if "$acceptance"; then
