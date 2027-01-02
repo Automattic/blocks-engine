@@ -64,13 +64,20 @@ final class FrontPageChrome
         $target = 'templates/front-page.html';
         $template = $templates[$bySlug[$base]];
         $template['canonical_block_markup'] = str_replace(self::SLOT, substr($markup, 0, $start) . self::SLOT . substr($markup, $end), $frame);
-        $templates[$bySlug['front-page'] ?? count($templates)] = array(
+        $at = $bySlug['front-page'] ?? count($templates);
+        $templates[$at] = array(
             'slug' => 'front-page',
             'target_path' => $target,
             'reconciliation_identity' => WordPressSitePlan::identity('template', 'wordpress-site-plan/' . $target, $target),
             'content_hash' => WordPressSitePlan::contentHash($template['canonical_block_markup']),
         ) + $template;
-        foreach ($parts as &$part) $part = TemplateSlugs::withDerivedTemplate($part, $base, 'front-page');
+        // A shell the page held inline now renders from the template.
+        $moved = substr($markup, 0, $start) . substr($markup, $end);
+        foreach ($parts as &$part) {
+            $part = TemplateSlugs::withDerivedTemplate($part, $base, 'front-page');
+            if ('inline_shared_shell' !== ($part['placement']['kind'] ?? null) || !in_array($page['source_path'], $part['placement']['source_paths'] ?? array(), true) || !str_contains($moved, '"slug":"' . $part['slug'] . '"')) continue;
+            $templates[$at]['shell_frame'] = array_values(array_unique(array_merge($templates[$at]['shell_frame'] ?? array(), array($part['slug']))));
+        }
         unset($part);
         $articleTemplates['front-page'] = true;
         return $bindings;
