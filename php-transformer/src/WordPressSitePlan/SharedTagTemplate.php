@@ -255,6 +255,12 @@ final class SharedTagTemplate
                     $attrs['style']['typography']['fontFamily'] = 'var:preset|font-family|' . $family;
                     unset($attrs['fontFamily']);
                 }
+                if ('post-featured-image' === $block[1] && isset($attrs['metadata']['blocksEngineListingImageSelection'])) {
+                    // The captured post's rendition is not part of the card
+                    // design. A new post uses the native featured image.
+                    unset($attrs['metadata']['blocksEngineListingImageSelection']);
+                    if (array() === $attrs['metadata']) unset($attrs['metadata']);
+                }
                 ChromeIdentity::ksortRecursive($attrs);
                 return '<!-- wp:' . $block[1] . ($attrs ? ' ' . BlockAttributes::encode($attrs) : '') . (str_ends_with($piece[0], '/-->') ? ' /-->' : ' -->');
             }, $card[0]) ?? $card[0];
