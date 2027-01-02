@@ -300,6 +300,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
 
     private readonly ElementConversionPrelude $elementPrelude;
     private readonly InertScaffoldingSuppressor $inertScaffolding;
+    private ?Diagnostics\ScriptHookEvidence $scriptHooks = null;
+    private ?Elements\ScriptHookSlotConverter $scriptHookSlots = null;
     /** Element conversion steps, in dispatch order. */
     private readonly OrderedElementConverterRegistry $elementConverters;
 
@@ -1388,7 +1390,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Site evidence names source boxes: find them before lowering edits the document.
         $sourceBody = $document->getElementsByTagName('body')->item(0);
         if ($sourceBody instanceof DOMElement) $this->wrapperCoalescer->keepSharedPageFrame(Support\SharedPageFrame::elements($sourceBody, ArrayField::array($options, 'shared_page_frame')));
-        $scriptHooks = $sourceBody instanceof DOMElement && is_string($options['script_hooks'] ?? null)
+        $scriptHooks = $this->scriptHooks = $sourceBody instanceof DOMElement && is_string($options['script_hooks'] ?? null)
             ? new Diagnostics\ScriptHookEvidence($sourceBody, $options['script_hooks'])
             : null;
         $hookAnchors = array();
@@ -2367,6 +2369,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
 
         $outcome = $this->elementConverters->convert($element, $tagName, $fallbacks, $captureUnsupported);
+        if (null !== $this->scriptHooks && in_array($tagName, array('label', 'input', 'select', 'textarea'), true)) {
+            $field = $this->scriptHookSlots()->field($element, $this->scriptHooks, $outcome->block);
+            if (null !== $field) return $field;
+        }
+        if (null === $outcome->block && $this->scriptHooks?->retains($element)) {
+            $slot = $this->scriptHookSlots()->emptySlot($element, $tagName);
+            if (null !== $slot) return $slot;
+        }
         if ( $outcome->handled ) {
             $block = $outcome->block;
             // A folded flow wrapper can return its child's Group directly,
@@ -2390,6 +2400,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
 
         return null;
+    }
+
+    private function scriptHookSlots(): Elements\ScriptHookSlotConverter
+    {
+        return $this->scriptHookSlots ??= new Elements\ScriptHookSlotConverter(
+            $this, $this->styleResolver, $this->authorLayoutOwnership, $this->imageLowering,
+            $this->authoredFormControlBlockConverter, $this->inertScaffolding
+        );
     }
 
     /**
@@ -2764,7 +2782,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     /** Read lazily: closures built before the retention policy call it. */
     public function retainsEmptyRichTextInline(DOMElement $element): bool
     {
-        return $this->emptyVisualRetention->retainsEmptyRichTextInline($element);
+        return ('span' === strtolower($element->tagName) && $this->scriptHooks?->retains($element))
+            || $this->emptyVisualRetention->retainsEmptyRichTextInline($element);
     }
 
     public function isEmptyInlineFragmentTarget(DOMElement $element, bool $movesToBlock = false): bool

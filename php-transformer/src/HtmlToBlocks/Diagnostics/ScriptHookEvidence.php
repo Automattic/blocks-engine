@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeScriptEvidenceAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -25,19 +27,25 @@ final class ScriptHookEvidence
     /** @var SplObjectStorage<DOMElement, DOMElement> */
     private SplObjectStorage $inlineParents;
 
+    /** @var SplObjectStorage<DOMElement, true> */
+    private SplObjectStorage $addressed;
+
     public function __construct(DOMElement $body, string $script)
     {
         $this->elements = new SplObjectStorage();
         $this->owners = new SplObjectStorage();
         $this->inlineParents = new SplObjectStorage();
-        ['names' => $names, 'tags' => $tags, 'dataset' => $dataset] = (new RuntimeScriptEvidenceAnalyzer())->hookVocabulary($script);
+        $analyzer = new RuntimeScriptEvidenceAnalyzer();
+        ['names' => $names, 'tags' => $tags, 'dataset' => $dataset] = $analyzer->hookVocabulary($script);
+        $elements = array_merge(array($body), SourceDom::descendantElements($body));
+        $this->addressed = self::addressedElements($elements, $analyzer->hookLookups($script));
         $scoped = new SplObjectStorage();
         $templates = new SplObjectStorage();
-        foreach (array_merge(array($body), SourceDom::descendantElements($body)) as $element) {
+        foreach ($elements as $element) {
             $tag = strtolower($element->tagName);
             $id = $element->getAttribute('id');
             $classes = SourceDom::classNames($element);
-            $target = isset($names[$id]);
+            $target = isset($names[$id]) || $this->addressed->contains($element);
             foreach ($classes as $class) $target = $target || isset($names[$class]);
             $attributes = array();
             foreach ($element->attributes as $attribute) {
@@ -69,9 +77,77 @@ final class ScriptHookEvidence
                 default => 'no_retained_element',
             };
             $this->elements[$element] = count($this->rows);
-            $this->rows[] = array('tag' => $tag, 'id' => mb_strcut($id, 0, 512, 'UTF-8'), 'classes' => array_slice($classes, 0, 48), 'attributes' => $attributes, 'text' => $text, 'reason' => $reason);
+            $row = array('tag' => $tag, 'id' => mb_strcut($id, 0, 512, 'UTF-8'), 'classes' => array_slice($classes, 0, 48), 'attributes' => $attributes, 'text' => $text, 'reason' => $reason);
+            if ($this->addressed->contains($element) && !$inTemplate) {
+                if ('svg' === $tag) {
+                    $row['svg'] = array();
+                    foreach (array('viewBox', 'preserveAspectRatio', 'width', 'height') as $name) {
+                        foreach ($element->attributes as $attribute) {
+                            if (0 === strcasecmp($name, $attribute->nodeName)) $row['svg'][$name] = mb_strcut($attribute->nodeValue ?? '', 0, 512, 'UTF-8');
+                        }
+                    }
+                }
+                if ('no_retained_element' === $reason && self::isStandaloneField($element)) $row['reason'] = 'unsupported_field';
+            }
+            $this->rows[] = $row;
             if (count($this->rows) >= self::MAX_ELEMENTS) break;
         }
+    }
+
+    /** @param list<DOMElement> $elements @param list<array{string,string}> $lookups @return SplObjectStorage<DOMElement,true> */
+    private static function addressedElements(array $elements, array $lookups): SplObjectStorage
+    {
+        $addressed = new SplObjectStorage();
+        $seen = array();
+        foreach ($lookups as [$selector, $root]) {
+            foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array() as $arm) {
+                if (isset($seen[$root][$arm])) continue;
+                $seen[$root][$arm] = true;
+                $parsed = CssSelectorMatcher::parse($arm);
+                if (!$parsed['supported']) continue;
+                $subject = $parsed['compounds'][count($parsed['compounds']) - 1];
+                $named = self::namesSubject($subject);
+                $scope = '' === $root ? null : CssSelectorMatcher::parse($root);
+                $dialogScoped = in_array('dialog', array_column(array_slice($parsed['compounds'], 0, -1), 'type'), true);
+                if (!$named && null === $scope && !$dialogScoped) continue;
+                foreach (CssSelectorMatcher::filterMatching($elements, $parsed) as $element) {
+                    if (null !== $scope) {
+                        for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+                            if (CssSelectorMatcher::matches($ancestor, $scope)['matches']) break;
+                        }
+                        if (!$ancestor instanceof DOMElement) continue;
+                    }
+                    if (!$named) {
+                        $dialog = SourceDom::ancestorElement($element, 'dialog');
+                        if (null === $dialog || (null !== $scope && !CssSelectorMatcher::matches($dialog, $scope)['matches'])) continue;
+                    }
+                    $addressed[$element] = true;
+                }
+            }
+        }
+        return $addressed;
+    }
+
+    /** @param array<string,mixed> $compound */
+    private static function namesSubject(array $compound): bool
+    {
+        if ($compound['ids'] || $compound['classes']) return true;
+        foreach ($compound['attributes'] as $attribute) {
+            if (str_starts_with($attribute['name'], 'data-')) return true;
+        }
+        return false;
+    }
+
+    public static function isStandaloneField(DOMElement $element): bool
+    {
+        return in_array(strtolower($element->tagName), array('input', 'select', 'textarea', 'output'), true)
+            && null === SourceDom::ancestorElement($element, 'form') && !$element->hasAttribute('form');
+    }
+
+    public function retains(DOMElement $element): bool
+    {
+        if (!$this->addressed->contains($element) || !$this->elements->contains($element)) return false;
+        return !in_array($this->rows[$this->elements[$element]]['reason'], array('template', 'inert_live_region_scaffolding'), true);
     }
 
     private static function textContainer(DOMElement $parent): ?DOMElement

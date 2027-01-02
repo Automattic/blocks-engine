@@ -178,7 +178,15 @@ final class ScriptHooks
             $tag = strtolower($tag[1]);
             $savedTag = $tag;
             $parent = array_key_last($stack);
-            $root = null !== $parent && !$stack[$parent][2];
+            $fieldBlock = null !== $parent ? match (true) {
+                str_ends_with($stack[$parent][1]['block'], '/authored-input') => array('input', 'output', 'progress', 'meter'),
+                str_ends_with($stack[$parent][1]['block'], '/authored-select') => array('select'),
+                str_ends_with($stack[$parent][1]['block'], '/authored-textarea') => array('textarea'),
+                default => null,
+            } : null;
+            // The generated control's className is saved on the field, even
+            // when an associated label is the outer HTML element.
+            $root = null !== $parent && !$stack[$parent][2] && (null === $fieldBlock || in_array($tag, $fieldBlock, true));
             $node = $root ? $stack[$parent][1] : array('block' => '', 'ref' => null, 'classes' => array());
             if ($root) {
                 $stack[$parent][2] = true;
@@ -284,6 +292,34 @@ final class ScriptHooks
         return 1000 * (int) $sameBlock + 500 * (int) $id + 40 * (int) $text + 20 * (int) $sameTag + min(19, $common + $matchingAttributes) + (int) $sameRole;
     }
 
+    /** @param array<string,mixed> $token */
+    private static function withBlockClasses(array $token, string $classes): string
+    {
+        // Don't decode and re-encode unrelated attributes: that changes their
+        // escaping and can turn nested empty JSON objects into arrays.
+        $json = $token['attributes'];
+        if ('' === $json) {
+            $json = BlockAttributes::encode(array('className' => $classes));
+        } else {
+            preg_match_all('~"(?:\\\\.|[^"\\\\])*"|[{}\\[\\]:]~s', $json, $matches, PREG_OFFSET_CAPTURE);
+            $depth = 0;
+            $found = false;
+            foreach ($matches[0] as $i => [$part, $offset]) {
+                if ('{' === $part || '[' === $part) ++$depth;
+                elseif ('}' === $part || ']' === $part) --$depth;
+                if (1 !== $depth || '"className"' !== $part || ':' !== ($matches[0][$i + 1][0] ?? '')) continue;
+                [$value, $start] = $matches[0][$i + 2];
+                $addition = substr(BlockAttributes::encode(array($classes)), 2, -2);
+                $separator = '""' === $value ? '' : ' ';
+                $json = substr_replace($json, $separator . $addition, $start + strlen($value) - 1, 0);
+                $found = true;
+                break;
+            }
+            if (!$found) $json = substr($json, 0, -1) . ('{}' === $json ? '' : ',') . substr(BlockAttributes::encode(array('className' => $classes)), 1);
+        }
+        return '<!-- wp:' . $token['name'] . ' ' . $json . ($token['self_closing'] ? ' /-->' : ' -->');
+    }
+
     /** @param array<string,mixed> $plan @param array<string,mixed> $units @param array<string,mixed> $edits @return array<string,mixed> */
     private static function apply(array $plan, array $units, array $edits): array
     {
@@ -306,9 +342,7 @@ final class ScriptHooks
                 // carrier; leave the block delimiter byte-for-byte alone.
                 if (isset($node['token']) && 'html' !== $node['block']) {
                     $token = $node['token'];
-                    $attrs = $node['attrs'];
-                    $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $added);
-                    $changes[$token['offset']] = array(strlen($token['token']), '<!-- wp:' . $token['name'] . ' ' . BlockAttributes::encode($attrs) . ($token['self_closing'] ? ' /-->' : ' -->'));
+                    $changes[$token['offset']] = array(strlen($token['token']), self::withBlockClasses($token, $added));
                 }
                 if ('' !== $node['markup']) {
                     $tag = $node['markup'];
