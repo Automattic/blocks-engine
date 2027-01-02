@@ -2244,10 +2244,7 @@ final class ListingQueryLoops
     private static function excerptBlock(string $slice, int $excerptLength): string
     {
         $attrs = PostBlocks::sourceAttributes($slice);
-        $blockVisibility = $attrs['metadata']['blockVisibility'] ?? null;
-        unset($attrs['metadata']);
-        if (null !== $blockVisibility) $attrs['metadata']['blockVisibility'] = $blockVisibility;
-        $attrs['metadata']['blocksEngineListingExcerpt'] = true;
+        $attrs['metadata'] = PostBlocks::deviceMetadata($attrs) + array('blocksEngineListingExcerpt' => true);
         $attrs['excerptLength'] = $excerptLength;
         $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' blocks-engine-authored-excerpt');
         return '<!-- wp:post-excerpt ' . BlockAttributes::encode($attrs) . ' /-->';
