@@ -43,12 +43,12 @@ final class CustomImageHostLowering implements ElementConverter
     ) {
     }
 
-    /** Lowers an image-only custom element host (a lone image inside a custom tag). */
+    /** Lowers a custom element that contains only images. */
     public function convert(DOMElement $element, string $tagName, array &$fallbacks, bool $captureUnsupported = false): ConversionOutcome
     {
         $customImage = SourceDom::imageOnlyCustomElement($element);
         if ( ! $customImage instanceof DOMElement ) {
-            return ConversionOutcome::unhandled();
+            return $this->convertImageSiblings($element);
         }
         $this->imageDimensions->fillParentImageViewportPair($customImage);
         if ('' === $this->imageUrls->sourceUrl($customImage) && !$customImage->hasAttribute('srcset')) {
@@ -63,6 +63,67 @@ final class CustomImageHostLowering implements ElementConverter
             $element,
             $picture instanceof DOMElement && 'picture' === strtolower($picture->tagName) ? $picture : null
         ));
+    }
+
+    /**
+     * Capture-added pictures have already been folded into their images. Keep
+     * sibling images (including device copies) in their original order and box,
+     * without applying gallery layout or freezing the whole host as raw HTML.
+     */
+    private function convertImageSiblings(DOMElement $host): ConversionOutcome
+    {
+        if (!CustomElementRuntimeDependency::isCustomElementTag(strtolower($host->tagName)) || '' !== trim($host->textContent ?? '')) {
+            return ConversionOutcome::unhandled();
+        }
+        $images = SourceDom::elementElementChildren($host);
+        if (count($images) < 2) {
+            return ConversionOutcome::unhandled();
+        }
+        $placeholders = !$images[0]->hasAttributes();
+        foreach ($images as $image) {
+            if ('img' !== strtolower($image->tagName)) {
+                return ConversionOutcome::unhandled();
+            }
+            // Accept bare placeholders or explicit device renditions, not
+            // arbitrary collections that may need the component fallback.
+            if ($placeholders ? $image->hasAttributes() : !$this->isNativeDeviceRendition($image)) {
+                return ConversionOutcome::unhandled();
+            }
+        }
+        $dependency = new CustomElementRuntimeDependency();
+        if (!$this->runtimeIslands->isSafeTransparentCustomElement($host)
+            || array() !== $this->sourceElementDescription->interactiveAttributes($host)
+            || $dependency->hasConfigurationAttribute($host, !$placeholders)
+            || $dependency->hasProvenRuntimeDependency(
+                $host,
+                $this->session->runtimeBehaviorState()->runtimeScriptMetadata(),
+                $this->session->runtimeBehaviorState()->runtimeProjectionScriptAssets()
+            )) {
+            return ConversionOutcome::unhandled();
+        }
+
+        $blocks = array();
+        foreach ($images as $image) {
+            $block = $this->imageLowering->convertImage($image, allowEmpty: $placeholders);
+            if ('core/image' !== ($block['blockName'] ?? null)) {
+                return ConversionOutcome::unhandled();
+            }
+            $blocks[] = $block;
+        }
+        $this->session->authorSelectorProjectionState()->ensureTagMarker(strtolower($host->tagName));
+        $group = $this->blocks->createBlock('core/group', $this->authorLayoutOwnership->cssOwnedGroupAttributes($host), $blocks, $host);
+        $group['_native_custom_wrapper_hook'] = true;
+        return ConversionOutcome::handled($group);
+    }
+
+    private function isNativeDeviceRendition(DOMElement $image): bool
+    {
+        // Each sibling must already resolve to a simple image. Authored srcset
+        // families may need a separate responsive carrier; folded capture
+        // sources are metadata and can travel on the native block.
+        return $this->sourceElementClassifier->isDeviceScopedImage($image)
+            && '' === SourceDom::attr($image, 'srcset')
+            && '' !== $this->imageUrls->sourceUrl($image);
     }
 
     /** Retain a static host box around independently editable native media. */
