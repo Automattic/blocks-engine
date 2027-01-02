@@ -55,6 +55,25 @@ $assert(
 );
 $assert(! str_contains($talks['css'], ':where(p.blocks-engine-inline-layout-carrier) > .talk__body'), 'the fragment rule is not scoped behind a carrier the card path never emits');
 
+// The title's format tag has its own box in flex and grid. Putting the
+// title in an ordinary paragraph would strand its margins on an inline tag.
+$exhibits = $transform(
+    '<style>.exhibit{display:flex;flex-direction:column}.exhibit strong{font:700 2rem/1 serif;margin-block:6px 9px}'
+    . '@media(max-width:600px){.exhibit{display:grid}.exhibit strong{grid-row:1}}</style>'
+    . '<ul><li class="exhibit"><span class="edition">First edition</span>'
+    . '<strong>Paper gardens</strong><span class="location">East gallery</span></li></ul>'
+);
+$assert(
+    str_contains($exhibits['markup'], '<p class="blocks-engine-inline-layout-carrier"><strong>Paper gardens</strong></p>'),
+    'a retained format tag in a card gets a boxless carrier so it can be a layout item'
+);
+$assert(str_contains($exhibits['markup'], '<p class="edition'), 'neighboring styling-hook spans still become the paragraph itself');
+$assert(
+    str_contains($exhibits['css'], ':where(p.blocks-engine-inline-layout-carrier) > strong')
+        && str_contains($exhibits['css'], 'margin-block:6px 9px') && str_contains($exhibits['css'], 'grid-row:1'),
+    'the author stylesheet still addresses the title and preserves responsive item placement'
+);
+
 // A genuine carrier still gets the scoped projection: the hook stays nested
 // inside the paragraph rather than being hoisted onto it.
 $carrier = $transform('<style>.bot{display:grid}.bot b{color:#176247}</style><div class="bot"><b>Label</b><p>Response</p></div>');
