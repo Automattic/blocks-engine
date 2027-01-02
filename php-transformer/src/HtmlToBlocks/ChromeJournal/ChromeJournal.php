@@ -82,7 +82,7 @@ final class ChromeJournal
         array_walk_recursive($options, static function (mixed &$value) use ($page): void {
             if ($value === $page) $value = "\0page";
         });
-        $this->pageDigest = hash('sha256', serialize(array($options, $trees, $resolvedUrls)));
+        $this->pageDigest = hash('xxh128', serialize(array($options, $trees, $resolvedUrls)));
     }
 
     private readonly string $pageDigest;
