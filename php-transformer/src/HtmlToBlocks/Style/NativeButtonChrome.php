@@ -22,6 +22,9 @@ final class NativeButtonChrome
     /** Group save wrapper that publishes as a native button. */
     public const KEPT_BUTTON_CLASS = 'blocks-engine-kept-button';
 
+    /** Static disabled subject whose block does not publish a native control. */
+    public const LOWERED_DISABLED_CLASS = 'blocks-engine-lowered-disabled';
+
     /** Declarations that replace one family of the user-agent chrome. */
     private const FAMILY_PROPERTY = array(
         'background' => '/^background(?:-.+)?$/',

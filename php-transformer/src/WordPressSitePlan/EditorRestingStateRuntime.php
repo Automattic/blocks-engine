@@ -54,12 +54,18 @@ final class EditorRestingStateRuntime
      */
     public static function withDisabledButtons(array $assets, string $markup): array
     {
-        if (1 !== preg_match('/"blocksEngineRuntimeAttributes":\{[^{}]*"disabled":/', $markup)) return $assets;
+        $editor = 1 === preg_match('/"blocksEngineRuntimeAttributes":\{[^{}]*"disabled":/', $markup);
+        $lowered = str_contains($markup, 'blocks-engine-lowered-disabled-');
+        if (!$editor && !$lowered) return $assets;
+        // Reduced-mode controls can publish as links without a destination;
+        // their runtime disabled attribute does not match the native pseudo.
+        $standIns = ($editor ? ',[' . self::DISABLED_ATTRIBUTE . '],:where(a.wp-block-button__link)[disabled]' : '')
+            . ($lowered ? ',[class*="blocks-engine-lowered-disabled-"]' : '');
         $transformer = new CssStylesheetTransformer();
         foreach ($assets as $index => $asset) {
             $css = $asset['content'] ?? null;
             if ('css' !== ($asset['kind'] ?? null) || !is_string($css) || isset($asset['payload_reference']) || false === stripos($css, ':disabled')) continue;
-            $matched = $transformer->transformStyleRules($css, static fn(string $selector, string $body): string => (string) preg_replace('/(?<!\\\\):disabled(?![\w-])/i', ':is(:disabled,[' . self::DISABLED_ATTRIBUTE . '])', $selector) . '{' . $body . '}');
+            $matched = $transformer->transformStyleRules($css, static fn(string $selector, string $body): string => (string) preg_replace('/(?<!\\\\):disabled(?![\w-])/i', ':is(:disabled' . $standIns . ')', $selector) . '{' . $body . '}');
             if ($matched !== $css) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $matched);
         }
         return $assets;

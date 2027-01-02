@@ -298,6 +298,11 @@ final class SourceBlockAttributeProjector
         }
         $attrs = $this->withoutDuplicatedButtonLabelColor($name, $attrs, $sourceElement, $logicalSourceElement);
 
+        if ( 'core/group' === $name && !isset($attrs['metadata']['blocksEngineControlBox'])
+            && in_array($sourceTagName, array('button', 'input', 'select', 'textarea', 'fieldset', 'optgroup', 'option'), true)
+            && $sourceElement->hasAttribute('disabled') ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), NativeButtonChrome::LOWERED_DISABLED_CLASS . '-' . $sourceTagName);
+        }
         $attrs = $this->withGroupSourceSemantics($name, $attrs, $sourceElement, $context);
         $attrs = $this->withContainerOwnedLinkColor($name, $attrs, $sourceElement, $sourceTagName, $facts, $context);
         $attrs = $this->withSocialAnchorIdentity($name, $attrs, $sourceElement, $sourceTagName, $context);
@@ -1518,6 +1523,19 @@ final class SourceBlockAttributeProjector
         $participation = in_array($name, array( 'core/button', 'core/buttons' ), true)
             ? LayoutParticipation::resolve($logicalControl, $this->styleResolver)
             : null;
+        if ( null !== $participation && $sourceElement === $logicalControl ) {
+            $box = $participation->participatingBox();
+            if ( ('core/buttons' === $name && LayoutParticipation::BOX_BUTTONS_WRAPPER === $box)
+                || ('core/button' === $name && LayoutParticipation::BOX_BUTTONS_WRAPPER !== $box) ) {
+                $carrier = $this->styleResolver->buttonItemPlacementClassName(
+                    $sourceElement,
+                    LayoutParticipation::BOX_LINK === $box ? '>.wp-block-button__link' : ''
+                );
+                if ( '' !== $carrier ) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
+                }
+            }
+        }
         $neutralButtonsWrapper = false;
         if ( $participation instanceof LayoutParticipation && 'core/buttons' === $name ) {
             if ( $participation->neutralizeButtonsWrapper() ) {

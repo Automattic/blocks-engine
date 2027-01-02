@@ -69,12 +69,23 @@ final class UnreachableSelectorPruner
      * @param list<string> $texts Every non-stylesheet file of the site, including its metadata.
      * @param bool $pruneTypes Whether evidence still describes source (not converted) element types.
      * @param list<string>|null $stylesheets Whole-site author styles, including inline sheets; null disables property pruning.
+     * @param array<string, mixed>|null $facts What {@see facts()} returned for the same arguments.
      */
-    public function __construct(array $texts, bool $pruneTypes = false, ?array $stylesheets = null)
+    public function __construct(array $texts, bool $pruneTypes = false, ?array $stylesheets = null, ?array $facts = null)
     {
         $this->evidenceText = implode("\n", $texts);
         $this->evidenceTexts = $texts;
         $this->evidenceChunks = new \stdClass();
+        if (null !== $facts) {
+            $this->judgesTypes = $facts['judges_types'];
+            $this->wordPressStates = $facts['wordpress_states'];
+            $this->hasPasswordField = $facts['password_field'];
+            $this->markupNames = self::names($facts['markup_names']);
+            $this->live = self::names($facts['names']) + $this->markupNames;
+            $this->livePrefixes = array_map('strval', array_keys(self::names($facts['prefixes'])));
+            $this->propertyPruner = null === $facts['properties'] ? null : UnusedCustomPropertyPruner::fromFacts($facts['properties']);
+            return;
+        }
         // Source documents that are not WordPress output never receive
         // WordPress's runtime state classes before conversion.
         $this->judgesTypes = $pruneTypes && 1 === preg_match('/<html\b/i', $this->evidenceText);
@@ -139,6 +150,33 @@ final class UnreachableSelectorPruner
     }
 
     private const WORD_BYTES = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
+
+    /**
+     * What reading the evidence and the stylesheets found out. Every page
+     * worker of an import asks the same of the same site, so the shared plan
+     * carries the answer. Names are kept as one text: a plan is hashed and
+     * read as JSON, where tens of thousands of entries cost more.
+     *
+     * @return array{judges_types: bool, wordpress_states: bool, password_field: bool, names: string, markup_names: string, prefixes: string, properties: array{used: string, uncertain: bool, namespaces: array<string, string>}|null}
+     */
+    public function facts(): array
+    {
+        return array(
+            'judges_types' => $this->judgesTypes,
+            'wordpress_states' => $this->wordPressStates,
+            'password_field' => $this->hasPasswordField,
+            'names' => implode("\n", array_keys(array_diff_key($this->live, $this->markupNames))),
+            'markup_names' => implode("\n", array_keys($this->markupNames)),
+            'prefixes' => implode("\n", $this->livePrefixes),
+            'properties' => $this->propertyPruner?->facts(),
+        );
+    }
+
+    /** @return array<string, true> */
+    private static function names(string $text): array
+    {
+        return '' === $text ? array() : array_fill_keys(explode("\n", $text), true);
+    }
 
     /**
      * Judges selectors against one complete document alone. Its markup already

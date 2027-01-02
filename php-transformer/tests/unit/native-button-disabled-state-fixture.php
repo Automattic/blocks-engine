@@ -39,8 +39,8 @@ class WP_HTML_Tag_Processor
 }
 function add_filter(string $hook, callable $callback, int $priority, int $arguments): void { $GLOBALS['blocksEngineRenderFilter'] = $callback; }
 
-return (static function (): array {
-    $css = <<<'CSS'
+return (static function (?string $sourceCss, ?string $sourceBody): array {
+    $css = $sourceCss ?? <<<'CSS'
 .step-row{display:flex;gap:12px}
 .pill{cursor:pointer;border:1px solid transparent;border-radius:99px;min-height:48px;padding:0 18px;font-weight:700;display:inline-flex;align-items:center}
 .pill:hover{transform:translateY(-1px)}
@@ -53,7 +53,7 @@ return (static function (): array {
 .tab:disabled{background:#dddddd;color:#777777}
 @media(max-width:600px){.pill:disabled{opacity:.3}}
 CSS;
-    $body = '<main><h1>Seed planner</h1><p>Pick a bed to begin.</p><div class="step-row">'
+    $body = $sourceBody ?? '<main><h1>Seed planner</h1><p>Pick a bed to begin.</p><div class="step-row">'
         . '<button class="pill pill-line" type="button" disabled>Previous</button>'
         . '<button class="pill pill-solid" type="button" disabled>Next step</button>'
         . '<button class="pill pill-solid" type="button">Start over</button></div><div class="step-row">'
@@ -76,4 +76,4 @@ CSS;
     preg_match_all('/<!-- wp:button (\{.*?\}) -->/', $markup, $buttons);
 
     return array('css' => $css, 'body' => $body, 'styles' => $styles, 'markup' => $markup, 'published' => $publish($markup), 'publish' => $publish, 'editorScript' => $editorScript, 'buttons' => array_map(static fn(string $json): array => json_decode($json, true), $buttons[1]));
-})();
+})($sourceCss ?? null, $sourceBody ?? null);

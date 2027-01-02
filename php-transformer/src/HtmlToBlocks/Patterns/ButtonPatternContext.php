@@ -211,6 +211,12 @@ final class ButtonPatternContext
             && NativeButtonChrome::userAgentBackground($element, $this->styleResolver);
     }
 
+    public function controlStateOwnsBackground(DOMElement $element): bool
+    {
+        return FormControlClassifier::isNativeButton($element) && $this->styleResolver instanceof StyleResolver
+            && $this->styleResolver->conditionalStyle()->controlStateOwnsProperty($element, 'background-color');
+    }
+
     /** Native supports must leave conditional families on their projected author selectors. */
     public function nativePresentationStyle(DOMElement $element): string
     {
@@ -256,9 +262,13 @@ final class ButtonPatternContext
             $declarations['border-radius'] = '0px';
         }
 
+        $conditional = $this->styleResolver->conditionalStyle();
+        if (FormControlClassifier::isNativeButton($element)) {
+            $declarations = $conditional->withoutControlStateOwnedDeclarations($element, $declarations);
+        }
         return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($this->styleResolver->resolvedPresentationDeclarations(
             $element,
-            $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, $declarations),
+            $conditional->classOwnedResponsiveDeclarations($element, $declarations),
             true
         ));
     }
