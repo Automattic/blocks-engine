@@ -43,11 +43,12 @@ The shared part has what most pages have; inside a `nav` each way to write the m
 
 ## Articles
 
-With an `article` option the compiler looks for articles and asks the host for the address of each: `fn (array $article): ?string`, with `source_path`, `slug` and `date`. The host answers with a path below the home page, such as `2026/03/otters`, or `null` to keep the page a page. Two pages never share an address: when one is taken the compiler asks again with another `slug`. Every link follows. Without the option nothing is looked for.
+With an `article` option the compiler looks for articles and asks the host for the address of each: `fn (array $article): ?string`, with `source_path`, `slug`, `date` and `order`, its place in the design's longest list of articles, counted from the end. The host answers with a path below the home page, such as `2026/03/otters`, or `null` to keep the page a page. Two pages never share an address: when one is taken the compiler asks again with another `slug`. Every link follows. Without the option nothing is looked for.
 
 `pages[].article` is `null` or holds `date` (`Y-m-d`, a UTC instant, or `null`), `author`, `categories` and `tags`. No words decide, neither names of sections nor of folders. A page is an article when:
 
-- the site's RSS or Atom feed lists it (pass its text in `feeds`, by path; a feed is only read), or its structured data or metadata call it an article (`BlogPosting`, `Article`, `NewsArticle`, `og:type`); or
+- the site's RSS or Atom feed lists it (pass its text in `feeds`, by path; a feed is only read), or its structured data or metadata call it an article (`Article`, `og:type`); or
+- its structured data calls it a `BlogPosting`, `NewsArticle` or the like, however short it is and also without a date. `<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting"}</script>` is enough, with `datePublished` when it shows one; or
 - its structure shows all of this: one main heading, one date, enough text, an `article` or `time` element, and a list that gives the same dates for it and for pages like it, newest first.
 
 Without a feed or structured data, a price, a time of day, a form, several dates, or one same label beside every date speak against it. `original_html_articles_by_structure` names those found by their structure alone; `original_html_article_unclear` names a page with some signs and the `reason` it is not one; `original_html_articles_undated` names pages that would be like articles but give a date only as `04/03/2026`, where day and month look alike, or without a year (`source_paths`); `original_html_article_author` names an author. The lists of articles stay as the source wrote them, and one `original_html_article_lists_fixed` names every page that has one (`source_paths`).

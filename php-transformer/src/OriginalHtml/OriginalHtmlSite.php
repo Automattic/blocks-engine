@@ -20,7 +20,7 @@ final class OriginalHtmlSite
 
     /**
      * @param array<string,string|null> $files   Path in the site => text, or null for a file only copied.
-     * @param array{asset_base:string,page_base?:string,slug?:callable(string):string,forms_connected?:bool,feeds?:array<string,string>,article?:callable(array{source_path:string,slug:string,date:?string}):?string,photo?:callable(string):?array{id:int,url:string},keeps?:callable(string,string,string):bool} $options
+     * @param array{asset_base:string,page_base?:string,slug?:callable(string):string,forms_connected?:bool,feeds?:array<string,string>,article?:callable(array{source_path:string,slug:string,date:?string,order:int}):?string,photo?:callable(string):?array{id:int,url:string},keeps?:callable(string,string,string):bool} $options
      *        `asset_base` is the address the assets are served from and `page_base` that of the home page, both with a
      *        trailing slash. `slug` makes one part of an address from a file or folder name. `photo` gives the media
      *        library's copy of an asset file, if it has one. `keeps` says whether the host prints an attribute, by tag, name
@@ -123,7 +123,7 @@ final class OriginalHtmlSite
      * Find the articles and give them the addresses the host has for them.
      *
      * @param array<string,array{path:string,parent:string,slug:string}> $routes
-     * @param \Closure(array{source_path:string,slug:string,date:?string}):?string $address
+     * @param \Closure(array{source_path:string,slug:string,date:?string,order:int}):?string $address
      * @param \Closure(string):string $slug
      * @param list<array<string,mixed>> $diagnostics
      * @return array<string,array{date:?string,author:string,categories:list<string>,tags:list<string>}>
@@ -136,7 +136,7 @@ final class OriginalHtmlSite
         foreach ($found['articles'] as $file => $article) {
             $parts = explode('/', (string) preg_replace('~(?:/index)?\.html?$~i', '', $file));
             $name = $slug((string) end($parts));
-            $wanted[$file] = array('source_path' => $file, 'slug' => '' === $name ? 'article' : $name, 'date' => $article['date']);
+            $wanted[$file] = array('source_path' => $file, 'slug' => '' === $name ? 'article' : $name, 'date' => $article['date'], 'order' => $found['order'][$file]);
             if (null === $address($wanted[$file])) unset($found['articles'][$file]);
         }
         $taken = array_fill_keys(array_column(array_diff_key($routes, $found['articles']), 'path'), true);
