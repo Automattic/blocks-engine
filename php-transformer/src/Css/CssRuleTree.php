@@ -87,12 +87,6 @@ final class CssRuleTree
         $this->rules[] = -1;
     }
 
-    /** Whole strings, comments and balanced groups at top level, with the inert text between them. */
-    private const OPAQUE_RUN = '~\G(?:' . CssSyntaxScanner::WHOLE_GROUP . '|/(?!\*)|[^\\\\"\'/()[\]{};]++)++~';
-
-    /** The rest of a block that holds no other block, to its closing brace. */
-    private const FLAT_BLOCK = '~\G(?:' . CssSyntaxScanner::WHOLE_GROUP . '|/(?!\*)|[^\\\\"\'/()[\]{}]++)*+}~';
-
     public function __construct(public readonly string $source)
     {
         $state = CssSyntaxScanner::state();
@@ -111,7 +105,7 @@ final class CssRuleTree
                 $offset += strcspn($source, "\\\"'/()[]{};", $offset);
                 if ($offset >= $length) break;
                 $character = $source[$offset];
-                if ('{' !== $character && '}' !== $character && ';' !== $character && 1 === preg_match(self::OPAQUE_RUN, $source, $run, 0, $offset)) {
+                if ('{' !== $character && '}' !== $character && ';' !== $character && 1 === preg_match(CssSyntaxScanner::OPAQUE_RUN, $source, $run, 0, $offset)) {
                     $offset += strlen($run[0]);
                     if ($offset >= $length) break;
                     $character = $source[$offset];
@@ -124,7 +118,7 @@ final class CssRuleTree
             if ('{' === $character || '}' === $character || ';' === $character) {
                 if ('{' === $character) {
                     if ($unbalanced) $this->unbalancedPreludes[$start] = true;
-                    if (1 === preg_match(self::FLAT_BLOCK, $source, $block, 0, $offset + 1)) {
+                    if (1 === preg_match(CssSyntaxScanner::FLAT_BLOCK, $source, $block, 0, $offset + 1)) {
                         // rules() reads its statements when asked for them.
                         $end = $offset + strlen($block[0]);
                         $this->ends[$offset] = $end;

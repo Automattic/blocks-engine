@@ -307,6 +307,8 @@ final class CssSelectorMatcher
         $state = CssSyntaxScanner::state();
         $length = strlen($selector);
         for ( $offset = 0; $offset < $length; ) {
+            $offset = CssSyntaxScanner::inertEnd($selector, $offset, $state, ':');
+            if ( $offset >= $length ) break;
             if ( ':' === $selector[$offset] && CssSyntaxScanner::isTopLevel($state) ) {
                 $nameEnd = $offset + 1;
                 $name = self::identifier($selector, $nameEnd);

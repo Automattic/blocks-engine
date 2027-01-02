@@ -94,7 +94,7 @@ final class CssVariableExpander
     private static function topLevelComma(string $arguments): ?int
     {
         $depth = 0;
-        for ( $index = 0, $length = strlen($arguments); $index < $length; ++$index ) {
+        for ( $index = strcspn($arguments, '(),'), $length = strlen($arguments); $index < $length; $index += 1 + strcspn($arguments, '(),', $index + 1) ) {
             $character = $arguments[$index];
             if ( '(' === $character ) {
                 ++$depth;

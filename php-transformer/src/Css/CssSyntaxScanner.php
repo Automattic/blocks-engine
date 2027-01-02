@@ -15,6 +15,12 @@ final class CssSyntaxScanner
     public const WHOLE_GROUP = '(?:"[^"\\\\]*+"|\'[^\'\\\\]*+\'|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/'
         . '|(?<g>(?<![uU][rR][lL])\((?<i>[^\\\\"\'/()[\]]++|"[^"\\\\]*+"|\'[^\'\\\\]*+\'|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|/(?!\*)|(?&g))*+\)|\[(?&i)*+\]))';
 
+    /** Whole strings, comments and balanced groups at top level, with the inert text between them. */
+    public const OPAQUE_RUN = '~\G(?:' . self::WHOLE_GROUP . '|/(?!\*)|[^\\\\"\'/()[\]{};]++)++~';
+
+    /** The rest of a block that holds no other block, to its closing brace. */
+    public const FLAT_BLOCK = '~\G(?:' . self::WHOLE_GROUP . '|/(?!\*)|[^\\\\"\'/()[\]{}]++)*+}~';
+
     /** @return array{quote: string, comment: bool, url: bool, parens: int, brackets: int} */
     public static function state(): array
     {
@@ -382,19 +388,32 @@ final class CssSyntaxScanner
         ++self::$sheetsReadToEnd;
         $length = strlen($css);
         $state = self::state();
+        $atTop = true;
         $blocks = 0;
         $statement = 0;
         for ( $offset = 0; $offset < $length; ) {
+            // Whole groups and blocks without another block leave nothing
+            // open, so they are passed in one step.
             $offset = self::inertEnd($css, $offset, $state, '{};');
             if ( $offset >= $length ) break;
             $character = $css[ $offset ];
-            if ( self::isTopLevel($state) && ( '{' === $character || '}' === $character || ';' === $character ) ) {
+            if ( $atTop && '{' !== $character && '}' !== $character && ';' !== $character && 1 === preg_match(self::OPAQUE_RUN, $css, $run, 0, $offset) ) {
+                $offset += strlen($run[0]);
+                continue;
+            }
+            if ( $atTop && ( '{' === $character || '}' === $character || ';' === $character ) ) {
+                if ( '{' === $character && 1 === preg_match(self::FLAT_BLOCK, $css, $block, 0, $offset + 1) ) {
+                    $offset += 1 + strlen($block[0]);
+                    if ( 0 === $blocks ) $statement = $offset;
+                    continue;
+                }
                 if ( ';' !== $character ) $blocks = max(0, $blocks + ( '{' === $character ? 1 : -1 ));
                 if ( 0 === $blocks && '{' !== $character ) $statement = $offset + 1;
                 ++$offset;
                 continue;
             }
             $offset = self::consume($css, $offset, $state) ?? ( $offset + 1 );
+            $atTop = self::isTopLevel($state);
         }
         if ( 0 === $blocks ) {
             $rest = trim(self::withoutComments(substr($css, $statement)));
