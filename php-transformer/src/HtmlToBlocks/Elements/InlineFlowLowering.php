@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LastLineBreak;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -264,6 +265,8 @@ final class InlineFlowLowering
             $carrier = $this->session->layoutGeometryState()->allocateCarrier("phrasing-run-items\n" . $itemRules);
             $this->session->layoutGeometryState()->registerRule($carrier, str_replace('{carrier}', $carrier, $itemRules));
             $classes[] = $carrier;
+        } elseif ( ! $preservesSpaces && in_array(SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS, $classes, true) ) {
+            $content = LastLineBreak::withoutIn($content);
         }
 
         return $this->blocks->createBlock('core/paragraph', array( 'className' => implode(' ', $classes), 'content' => $content ));

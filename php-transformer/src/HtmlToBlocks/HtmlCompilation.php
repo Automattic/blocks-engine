@@ -1891,7 +1891,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( null !== $itemRun ) {
                 $blocks[] = $this->createBlock('core/paragraph', array(
                     'className' => self::SYNTHETIC_PARAGRAPH_CLASS,
-                    'content'   => implode('<br>', array_map($this->runtime->escapeHtml(...), $itemRun['texts'])),
+                    'content'   => Style\LastLineBreak::withoutIn(implode('<br>', array_map($this->runtime->escapeHtml(...), $itemRun['texts']))),
                 ));
                 $lineIndex = null;
                 $itemRunEnd = $itemRun['last'] === $child ? null : $itemRun['last'];
