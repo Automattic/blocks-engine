@@ -272,6 +272,7 @@ PHP;
             self::EDITOR_UNCAPTURED_LISTING_CSS,
             IntrinsicFeaturedImage::CSS,
             CommentAreaRuntime::CSS,
+            CommentAreaRuntime::EDITOR_CSS,
             SyncedPatternProjection::EDITOR_CONTAINER_CSS,
         ));
     }
@@ -1252,6 +1253,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         $editorCss = self::EDITOR_CORE_IMAGE_INTERACTION_CSS . self::EDITOR_POST_TITLE_INTERACTION_CSS . self::EDITOR_LINK_INTERACTION_CSS . self::EDITOR_TRANSITION_CSS;
         if (array() !== $parts) $editorCss .= self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS;
         if (ThemeTemplates::frameContent($templates)) $editorCss .= self::EDITOR_FRAME_CONTENT_CSS;
+        if (self::markupContains($documents, RenderMetadataVocabulary::COMMENT_LAUNCHER_CLASS)) $editorCss .= CommentAreaRuntime::EDITOR_CSS;
         foreach ($pages as $page) if (str_contains((string) ($page['canonical_block_markup'] ?? ''), WordPressSitePlan::SYNCED_PATTERN_TOKEN_PREFIX)) {
             $editorCss .= SyncedPatternProjection::EDITOR_CONTAINER_CSS;
             break;

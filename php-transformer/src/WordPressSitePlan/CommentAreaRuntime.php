@@ -20,6 +20,13 @@ final class CommentAreaRuntime
     public const CSS = self::LAUNCHER . ':not([data-comment-launcher="closed"]) > :not(.wp-block-comments),'
         . self::LAUNCHER . '[data-comment-launcher="closed"] > .wp-block-comments > .wp-block-post-comments-form{display:none!important}';
 
+    /**
+     * The editor runs no launcher script. Until the comments are selected it
+     * shows what a visitor meets: the button, and comments there are. Core
+     * prints a line of its own where there are none.
+     */
+    public const EDITOR_CSS = ':root .editor-styles-wrapper ' . self::LAUNCHER . '>:is(.wp-block-comments,.wp-block-template-part):not(.is-selected,.has-child-selected) :is(.wp-block-post-comments-form:not(.is-selected),p.wp-block-comment-template){display:none}';
+
     public static function bootstrap(): string
     {
         return strtr(<<<'PHP'
