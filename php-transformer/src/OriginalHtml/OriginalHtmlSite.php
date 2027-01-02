@@ -20,12 +20,13 @@ final class OriginalHtmlSite
 
     /**
      * @param array<string,string|null> $files   Path in the site => text, or null for a file only copied.
-     * @param array{asset_base:string,page_base?:string,slug?:callable(string):string,forms_connected?:bool,feeds?:array<string,string>,article?:callable(array{source_path:string,slug:string,date:?string}):?string,photo?:callable(string):?array{id:int,url:string},keeps?:callable(string,string,string):bool} $options
+     * @param array{asset_base:string,page_base?:string,slug?:callable(string):string,forms_connected?:bool,feeds?:array<string,string>,article?:callable(array{source_path:string,slug:string,date:?string,order:int,near:?string}):?string,photo?:callable(string):?array{id:int,url:string},keeps?:callable(string,string,string):bool} $options
      *        `asset_base` is the address the assets are served from and `page_base` that of the home page, both with a
      *        trailing slash. `slug` makes one part of an address from a file or folder name. `photo` gives the media
      *        library's copy of an asset file, if it has one. `keeps` says whether the host prints an attribute, by tag, name
      *        and value, from a block's settings. An element with another one stays HTML. `article` gives the address of an article below the home page,
-     *        without slashes round it, or null to leave it a page; without this option every page stays a page.
+     *        without slashes round it, or null to leave it a page; without this option every page stays a page. `order` is its place
+     *        among all articles, counted from the oldest, 0. `near` is a day for one without a date, or null for the day of the import.
      *        `feeds` holds the text of the site's RSS and Atom files by path. They name articles and are not in the result.
      * @return array{schema:string,pages:list<array<string,mixed>>,template_parts:list<array{slug:string,area:string,content:string}>,files:array<string,string|null>,counts:array<string,int>,icons:list<string>,photo_alts:array<string,string>,diagnostics:list<array<string,mixed>>}
      */
@@ -123,7 +124,7 @@ final class OriginalHtmlSite
      * Find the articles and give them the addresses the host has for them.
      *
      * @param array<string,array{path:string,parent:string,slug:string}> $routes
-     * @param \Closure(array{source_path:string,slug:string,date:?string}):?string $address
+     * @param \Closure(array{source_path:string,slug:string,date:?string,order:int,near:?string}):?string $address
      * @param \Closure(string):string $slug
      * @param list<array<string,mixed>> $diagnostics
      * @return array<string,array{date:?string,author:string,categories:list<string>,tags:list<string>}>
@@ -136,7 +137,7 @@ final class OriginalHtmlSite
         foreach ($found['articles'] as $file => $article) {
             $parts = explode('/', (string) preg_replace('~(?:/index)?\.html?$~i', '', $file));
             $name = $slug((string) end($parts));
-            $wanted[$file] = array('source_path' => $file, 'slug' => '' === $name ? 'article' : $name, 'date' => $article['date']);
+            $wanted[$file] = array('source_path' => $file, 'slug' => '' === $name ? 'article' : $name, 'date' => $article['date']) + $found['places'][$file];
             if (null === $address($wanted[$file])) unset($found['articles'][$file]);
         }
         $taken = array_fill_keys(array_column(array_diff_key($routes, $found['articles']), 'path'), true);
@@ -146,9 +147,9 @@ final class OriginalHtmlSite
             for ($number = 2; isset($names[$name]) || isset($taken[$path = (string) $address(array('slug' => $name) + $wanted[$file])]); ++$number) $name = $wanted[$file]['slug'] . '-' . $number;
             $taken[$path] = $names[$name] = true;
             $routes[$file] = array('path' => $path, 'parent' => '', 'slug' => $name);
-            if ('' !== $article['author']) $diagnostics[] = array('code' => 'original_html_article_author', 'severity' => 'info', 'source_path' => $file, 'author' => $article['author'], 'message' => sprintf('The article names its author, %s. The name stays in the page; no user is made for it.', $article['author']));
+            if ('' !== $article['author']) $diagnostics[] = array('code' => 'original_html_article_author', 'severity' => 'info', 'source_path' => $file, 'author' => $article['author'], 'impact' => 'WordPress shows the person who imported the site as the author.', 'message' => sprintf('The article names its author, %s. The name stays in the page; no user is made for it.', $article['author']));
         }
-        foreach ($found['unclear'] as $file => $reason) $diagnostics[] = array('code' => 'original_html_article_unclear', 'severity' => 'info', 'source_path' => $file, 'reason' => $reason, 'message' => sprintf('The page looks somewhat like an article but stays a page, because %s.', $reason), 'advice' => isset($found['fixed'][$file]) ? 'If it holds an article, make a post with its text.' : 'If it is an article, give the design\'s file structured data that calls it a BlogPosting, with datePublished, and import again.');
+        foreach ($found['unclear'] as $file => $reason) $diagnostics[] = array('code' => 'original_html_article_unclear', 'severity' => 'info', 'source_path' => $file, 'reason' => $reason, 'impact' => 'The owner finds it under Pages and not under Posts, and it is in no feed or archive.', 'message' => sprintf('The page looks somewhat like an article but stays a page, because %s.', $reason), 'advice' => isset($found['fixed'][$file]) ? 'If it holds an article, make a post with its text.' : 'If it is an article, give the design\'s file structured data that calls it a BlogPosting, with datePublished, and import again.');
         if (array() !== $found['undated']) {
             $numbers = array_filter($found['undated'], Articles::isInNumbers(...));
             $why = array_filter(array(
@@ -156,16 +157,26 @@ final class OriginalHtmlSite
                 $numbers === $found['undated'] ? '' : 'The date has no year.',
             ));
             $files = array_map(strval(...), array_keys($found['undated']));
-            $diagnostics[] = array('code' => 'original_html_articles_undated', 'severity' => 'info', 'source_path' => $files[0], 'source_paths' => $files, 'message' => sprintf('Pages that look like articles stay pages, because their date could not be read: %s. %s', implode(', ', array_map(static fn(string $file, string $date): string => $file . ' ("' . $date . '")', $files, $found['undated'])), implode(' ', $why)), 'advice' => 'If they are articles, give each of the design\'s files structured data that calls it a BlogPosting, with datePublished, and import again.');
+            $diagnostics[] = array('code' => 'original_html_articles_undated', 'severity' => 'info', 'source_path' => $files[0], 'source_paths' => $files, 'impact' => 'The owner finds them under Pages and not under Posts, and they are in no feed or archive.', 'message' => sprintf('Pages that look like articles stay pages, because their date could not be read: %s. %s', implode(', ', array_map(static fn(string $file, string $date): string => $file . ' ("' . $date . '")', $files, $found['undated'])), implode(' ', $why)), 'advice' => 'If they are articles, give each of the design\'s files structured data that calls it a BlogPosting, with datePublished, and import again.');
         }
+        foreach ($found['alike'] as $list) {
+            $diagnostics[] = array(
+                'code' => 'original_html_pages_listed_alike', 'severity' => 'info', 'source_path' => $list['pages'][0], 'source_paths' => $list['pages'], 'listed_on' => $list['from'],
+                'message' => sprintf('%s lists pages that are made alike and give no date: %s. Nothing in the design says whether they are blog posts, so they stay pages.%s', implode(', ', $list['from']), implode(', ', $list['pages']), $list['articles'] ? ' Others in the same list became posts.' : ''),
+                'impact' => 'If they are blog posts, the owner does not find them under Posts, and they are in no feed or archive.',
+                'advice' => 'If they are blog posts, put <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting"}</script> in the head of each of these files, with datePublished where the page shows a date, and import again. Otherwise do nothing.',
+            );
+        }
+        $dateless = array_map(strval(...), array_keys(array_filter($found['articles'], static fn(array $article): bool => null === $article['date'])));
+        if (array() !== $dateless) $diagnostics[] = array('code' => 'original_html_articles_without_date', 'severity' => 'info', 'source_path' => $dateless[0], 'source_paths' => $dateless, 'message' => sprintf('The design gives no date that can be read for these posts: %s. WordPress needs one, so they have dates that keep the order of the design\'s list. The pages show no date the design does not show.', implode(', ', $dateless)), 'impact' => 'The dates under Posts and in feeds are not the days these posts were written.', 'advice' => 'If the days are known, set them on the posts in WordPress.');
         $seen = array_values(array_intersect($found['by_structure'], array_map(strval(...), array_keys($found['articles']))));
-        if (array() !== $seen) $diagnostics[] = array('code' => 'original_html_articles_by_structure', 'severity' => 'info', 'source_path' => $seen[0], 'source_paths' => $seen, 'message' => sprintf('Dated pages that a list of the design names like articles became posts: %s.', implode(', ', $seen)), 'advice' => 'If one is no article, give the design\'s file structured data that calls it something else, such as an Event, and import again.');
+        if (array() !== $seen) $diagnostics[] = array('code' => 'original_html_articles_by_structure', 'severity' => 'info', 'source_path' => $seen[0], 'source_paths' => $seen, 'impact' => 'They are under Posts, in the feed and in archives, and their addresses may have changed.', 'message' => sprintf('Dated pages that a list of the design names like articles became posts: %s.', implode(', ', $seen)), 'advice' => 'If one is no article, give the design\'s file structured data that calls it something else, such as an Event, and import again.');
         $lists = $finder->listing(array_map(strval(...), array_keys($found['articles'])));
         if (array() !== $lists) {
             $pages = array_diff_key($lists, $found['articles']);
             $places = array_map(static fn(string|int $file, int $count): string => $file . ' (' . $count . ')', array_keys($pages), $pages);
             if ($lists !== $pages) $places[] = 'the pages of the articles themselves';
-            $diagnostics[] = array('code' => 'original_html_article_lists_fixed', 'severity' => 'warning', 'source_path' => (string) array_key_first($pages + $lists), 'source_paths' => array_map(strval(...), array_keys($lists)), 'message' => sprintf('Lists of articles show what the design wrote. A post added, changed or deleted later does not change them yet. They are on: %s.', implode(', ', $places)));
+            $diagnostics[] = array('code' => 'original_html_article_lists_fixed', 'severity' => 'warning', 'source_path' => (string) array_key_first($pages + $lists), 'source_paths' => array_map(strval(...), array_keys($lists)), 'impact' => 'New posts do not show up in these lists until someone edits the pages.', 'message' => sprintf('Lists of articles show what the design wrote. A post added, changed or deleted later does not change them yet. They are on: %s.', implode(', ', $places)));
         }
 
         return $found['articles'];

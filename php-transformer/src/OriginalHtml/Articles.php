@@ -23,6 +23,8 @@ final class Articles
     private const TIME = '/(?<![\d:.])(?:[01]?\d|2[0-3]):[0-5]\d(?![\d:])/';
     /** Fewer words than this are a card or a notice. */
     private const WORDS = 100;
+    /** How much of their tags and classes two pages share that are made alike. */
+    private const ALIKE = 0.7;
 
     /** @var array<string,array<string,mixed>> What each page says about itself, by file. */
     private array $pages = array();
@@ -34,6 +36,8 @@ final class Articles
     private array $fed = array();
     /** @var array<string,string> The name of the button that shows a page in a list. */
     private array $filters = array();
+    /** @var list<array{from:string,pages:list<string>,sells:bool}> The lists of links that stand side by side, one page each. */
+    private array $rows = array();
     /** @var array<string,array<string,bool>> The pages like each other that a list names, by the file of the list. */
     private array $alike = array();
 
@@ -96,7 +100,7 @@ final class Articles
     /**
      * @param string       $entry   The home page, which is never an article.
      * @param list<string> $parents Files that have pages below them.
-     * @return array{articles:array<string,array{date:?string,author:string,categories:list<string>,tags:list<string>}>,unclear:array<string,string>,undated:array<string,string>,fixed:array<string,string>,by_structure:list<string>} The unclear ones no structured data would make articles are also in `fixed`. Those found by their place in a list, not because the site calls them articles, are also in `by_structure`.
+     * @return array{articles:array<string,array{date:?string,author:string,categories:list<string>,tags:list<string>}>,unclear:array<string,string>,undated:array<string,string>,places:array<string,array{order:int,near:?string}>,alike:list<array{pages:list<string>,from:list<string>,articles:bool}>,fixed:array<string,string>,by_structure:list<string>} The unclear ones no structured data would make articles are also in `fixed`. Those found by their place in a list, not because the site calls them articles, are also in `by_structure`. `places` says where each article stands among all, and `alike` names lists of pages that may be articles nothing marks.
      */
     public function find(string $entry, array $parents): array
     {
@@ -105,6 +109,10 @@ final class Articles
             $this->pages[$file]['structured'] = true;
             foreach ($said as $field => $value) if (null !== $value && '' !== $value && array() !== $value && ('date' === $field || in_array($this->pages[$file][$field], array('', array()), true))) $this->pages[$file][$field] = $value;
         }
+        // What the author calls an article is one, however short. Otherwise its length has to show it.
+        foreach ($this->pages as $file => $page) if (!$page['structured']) $this->pages[$file]['against'] ??= $page['thin'];
+        // Tools for search engines write og:type on every page. Then it tells none of them apart.
+        $isSaidOfAll = array() === array_filter($this->pages, static fn(array $page, string|int $file): bool => $entry !== (string) $file && !$page['og'], ARRAY_FILTER_USE_BOTH);
         $lists = array();
         foreach (array_keys($this->order) as $from) {
             $alike = $this->alike((string) $from);
@@ -131,7 +139,7 @@ final class Articles
             }
             $reason = $page['against'] ?? ($page['structured'] ? null : $page['doubt']) ?? match (true) {
                 in_array($file, $parents, true) => 'it has pages below it',
-                $page['structured'] => null !== $page['date'] || $inList ? null : 'it gives no date and is in no list of similar pages',
+                $page['structured'] => null === $page['date'] && $page['only_og'] && $isSaidOfAll ? 'every page is called an article, which tells none of them apart, and it gives no date' : null,
                 !$sameDay => 'no list gives its date beside those of similar pages',
                 !$newestFirst => 'the list it is in does not start with the newest',
                 !$marked => 'the same words stand beside the date on every page like it, so the date may be for something else',
@@ -146,7 +154,82 @@ final class Articles
         }
         if (array() !== $articles) $this->terms($articles);
 
-        return array('articles' => $articles, 'unclear' => $unclear, 'undated' => $undated, 'fixed' => array_filter($unclear, fn(string|int $file): bool => null !== $this->pages[$file]['against'], ARRAY_FILTER_USE_KEY), 'by_structure' => array_map(strval(...), array_keys(array_filter($articles, fn(string|int $file): bool => !$this->pages[$file]['structured'], ARRAY_FILTER_USE_KEY))));
+        return array('articles' => $articles, 'places' => $this->places($articles), 'unclear' => $unclear, 'undated' => $undated, 'alike' => $this->unmarked($entry, $parents, $articles, $unclear + $undated), 'fixed' => array_filter($unclear, fn(string|int $file): bool => null !== $this->pages[$file]['against'], ARRAY_FILTER_USE_KEY), 'by_structure' => array_map(strval(...), array_keys(array_filter($articles, fn(string|int $file): bool => !$this->pages[$file]['structured'], ARRAY_FILTER_USE_KEY))));
+    }
+
+    /**
+     * Where each article stands among all of them: `order` counts from the oldest, 0. An article without a date has in
+     * `near` the day it takes from the one listed above it, or null when none above it has a date.
+     *
+     * @param array<string,array{date:?string,author:string,categories:list<string>,tags:list<string>}> $articles
+     * @return array<string,array{order:int,near:?string}>
+     */
+    private function places(array $articles): array
+    {
+        $files = array_map(strval(...), array_keys($articles));
+        $longest = array();
+        foreach ($this->order as $listed) {
+            $found = array_values(array_intersect($listed, $files));
+            if (count($found) > count($longest)) $longest = $found;
+        }
+        $near = null;
+        $places = $days = array();
+        foreach (array_values(array_unique(array_merge($longest, $files))) as $index => $file) {
+            $date = $articles[$file]['date'];
+            $places[$file] = array('order' => 0, 'near' => null === $date ? $near : null);
+            $days[$file] = array($date ?? $near ?? '9999', -$index);
+            if (null !== $date) $near = (new \DateTimeImmutable(substr($date, 0, 10)))->modify('-1 day')->format('Y-m-d');
+        }
+        uasort($days, static fn(array $a, array $b): int => strcmp($a[0], $b[0]) ?: $a[1] <=> $b[1]);
+        foreach (array_keys($days) as $order => $file) $places[$file]['order'] = $order;
+
+        return $places;
+    }
+
+    /**
+     * Pages made alike that a list names side by side, and that nothing calls articles or something else.
+     *
+     * @param list<string> $parents
+     * @param array<string,mixed> $articles
+     * @param array<string,string> $named Pages the report names already.
+     * @return list<array{pages:list<string>,from:list<string>,articles:bool}> `articles` says that the list names articles too.
+     */
+    private function unmarked(string $entry, array $parents, array $articles, array $named): array
+    {
+        $found = array();
+        foreach ($this->rows as $row) {
+            $pages = array_values(array_diff($row['pages'], array($entry)));
+            $open = array_values(array_filter($pages, static fn(string $file): bool => !isset($articles[$file])));
+            if ($row['sells'] || count($pages) < 2 || array() === $open) continue;
+            foreach ($open as $file) {
+                $page = $this->pages[$file];
+                // One that is clearly something else says what the whole list is of.
+                if (isset($named[$file]) || in_array($file, $parents, true) || null !== $page['date'] || null !== $page['doubt'] || $page['against'] !== $page['thin'] || !$page['reads']
+                    || !$this->isMadeAlike($pages[0] === $file ? $pages[1] : $pages[0], $file)) continue 2;
+            }
+            $found[] = array('pages' => $open, 'from' => array($row['from']), 'articles' => count($open) < count($pages));
+        }
+        usort($found, static fn(array $a, array $b): int => count($b['pages']) <=> count($a['pages']));
+        $lists = array();
+        foreach ($found as $row) {
+            foreach ($lists as $at => $list) {
+                // A shorter list of the same pages, such as the latest on the home page, is no list of its own.
+                if (array() !== array_diff($row['pages'], $list['pages'])) continue;
+                $lists[$at]['from'] = array_values(array_unique(array_merge($list['from'], $row['from'])));
+                $lists[$at]['articles'] = $list['articles'] || $row['articles'];
+                continue 2;
+            }
+            $lists[] = $row;
+        }
+
+        return $lists;
+    }
+
+    private function isMadeAlike(string $one, string $other): bool
+    {
+        list($a, $b) = array($this->pages[$one]['tags_used'], $this->pages[$other]['tags_used']);
+
+        return count(array_intersect_key($a, $b)) >= self::ALIKE * count($a + $b);
     }
 
     /** How many of the given pages each page lists. @param list<string> $files @return array<string,int> */
@@ -194,17 +277,19 @@ final class Articles
 
     /**
      * @param array{html:SourceNode,head:SourceNode,body:SourceNode} $tree
-     * @return array{structured:bool,date:?string,marked:bool,several:bool,unread:?string,author:string,categories:list<string>,tags:list<string>,label:string,against:?string,doubt:?string}
+     * @return array{structured:bool,date:?string,marked:bool,several:bool,unread:?string,author:string,categories:list<string>,tags:list<string>,label:string,against:?string,thin:?string,doubt:?string,og:bool,only_og:bool,reads:bool,tags_used:array<string,true>}
      */
     private function read(array $tree, string $file): array
     {
         $data = $this->structured($tree);
         $main = $tree['body']->findTag('main') ?? $tree['body'];
-        $page = $data + array('marked' => false, 'several' => false, 'unread' => null, 'label' => '', 'against' => null, 'doubt' => null);
+        $page = $data + array('marked' => false, 'several' => false, 'unread' => null, 'label' => '', 'against' => null, 'thin' => null, 'doubt' => null, 'reads' => false, 'tags_used' => array());
         $nodes = self::reading($main);
+        foreach ($nodes as $node) if ($node->isElement()) $page['tags_used'][$node->tag . '.' . $node->classes()] = true;
         $headings = array_values(array_filter($nodes, static fn(SourceNode $node): bool => 'h1' === $node->tag && $node->hasText()));
         if (1 !== count($headings)) {
-            $page['against'] = 'it has not one main heading';
+            $page['against'] ??= self::holdsSeveral($main, null) ? 'it holds several articles' : null;
+            $page['thin'] = 'it has not one main heading';
 
             return $page;
         }
@@ -257,9 +342,10 @@ final class Articles
         $page['against'] = match (true) {
             null !== $page['against'] => $page['against'],
             self::holdsSeveral($main, $headings[0]) => 'it holds several articles',
-            $words < self::WORDS || $paragraphs < 2 => 'it has little text to read',
             default => null,
         };
+        $page['thin'] = $words < self::WORDS || $paragraphs < 2 ? 'it has little text to read' : null;
+        $page['reads'] = $paragraphs > 0;
         $page['several'] = !$given && count($dates) > 1;
         $page['doubt'] = match (true) {
             $page['several'] => 'it gives several dates',
@@ -276,11 +362,11 @@ final class Articles
      * What the page's structured data and metadata say.
      *
      * @param array{html:SourceNode,head:SourceNode,body:SourceNode} $tree
-     * @return array{structured:bool,date:?string,author:string,categories:list<string>,tags:list<string>,against?:string}
+     * @return array{structured:bool,date:?string,author:string,categories:list<string>,tags:list<string>,og:bool,only_og:bool,against?:string}
      */
     private function structured(array $tree): array
     {
-        $found = array('structured' => false, 'date' => null, 'author' => '', 'categories' => array(), 'tags' => array());
+        $found = array('structured' => false, 'date' => null, 'author' => '', 'categories' => array(), 'tags' => array(), 'og' => false, 'only_og' => false);
         $rows = array();
         foreach ($tree['html']->findAll(static fn(SourceNode $node): bool => 'script' === $node->tag && 'application/ld+json' === strtolower(trim((string) $node->attribute('type')))) as $script) {
             $data = json_decode($script->text(), true);
@@ -307,13 +393,15 @@ final class Articles
             $value = Whitespace::collapse((string) $meta->attribute('content'));
             if ('' === $value) continue;
             switch (strtolower($meta->attribute('property') ?? $meta->attribute('name') ?? '')) {
-                case 'og:type': $found['structured'] = $found['structured'] || 'article' === strtolower($value); break;
+                case 'og:type': $found['og'] = $found['og'] || 'article' === strtolower($value); break;
                 case 'article:published_time': $found['date'] ??= self::instant($value); break;
                 case 'article:section': $found['categories'][] = $value; break;
                 case 'article:tag': $found['tags'][] = $value; break;
             }
         }
         $found['structured'] = $found['structured'] || null !== $tree['body']->find(static fn(SourceNode $node): bool => 1 === preg_match('~schema\.org/(?:BlogPosting|NewsArticle|Article)$~', trim((string) $node->attribute('itemtype'))) && null !== $node->findTag('h1'));
+        $found['only_og'] = $found['og'] && !$found['structured'];
+        $found['structured'] = $found['structured'] || $found['og'];
 
         return $found;
     }
@@ -338,6 +426,7 @@ final class Articles
             if ('' === $text || self::words($text) > 4) continue;
             foreach ($button->attributes as $name => $value) if (('value' === $name || str_starts_with($name, 'data-')) && '' !== trim($value)) $names[mb_strtolower(trim($value))] = $text;
         }
+        $rows = array();
         foreach ($links as [$link, $target]) {
             $entry = $link;
             // The entry is what belongs to this link alone.
@@ -346,6 +435,9 @@ final class Articles
             // A card with one heading is about one page, also when it links to its subjects.
             $card = self::ancestor($entry, array('article', 'li'));
             if (null !== $card && 1 === count($card->findAll(static fn(SourceNode $node): bool => 1 === preg_match('/^h[1-6]$/', $node->tag)))) $entry = $card;
+            $row = null === $entry->parent ? 0 : spl_object_id($entry->parent);
+            $rows[$row]['pages'][$target] = true;
+            $rows[$row]['sells'] = ($rows[$row]['sells'] ?? false) || self::sells($entry->findAll(static fn(SourceNode $node): bool => true));
             $days = '';
             foreach (array_merge(array($entry), $entry->findAll(static fn(SourceNode $node): bool => true)) as $node) {
                 $day = 'time' === $node->tag && preg_match('/^\d{4}-\d{2}-\d{2}(?=$|T| )/', (string) $node->attribute('datetime'), $match) ? $match[0] : null;
@@ -357,6 +449,7 @@ final class Articles
             if (!isset($this->listed[$target][$from])) $this->order[$from][] = $target;
             $this->listed[$target][$from] = ($this->listed[$target][$from] ?? '') . $days;
         }
+        foreach ($rows as $row) if (count($row['pages']) > 1) $this->rows[] = array('from' => $from, 'pages' => array_map(strval(...), array_keys($row['pages'])), 'sells' => $row['sells']);
     }
 
     /**
@@ -475,9 +568,9 @@ final class Articles
     }
 
     /** A page of news in full: pieces with headings of their own, and the page's heading in none of them. */
-    private static function holdsSeveral(SourceNode $main, SourceNode $heading): bool
+    private static function holdsSeveral(SourceNode $main, ?SourceNode $heading): bool
     {
-        if (null !== self::ancestor($heading, array('article'))) return false;
+        if (null !== $heading && null !== self::ancestor($heading, array('article'))) return false;
 
         return count($main->findAll(static fn(SourceNode $node): bool => 'article' === $node->tag && null === self::ancestor($node, array('a', 'aside')) && null !== $node->find(static fn(SourceNode $inner): bool => 1 === preg_match('/^h[2-4]$/', $inner->tag)) && count($node->findAll(static fn(SourceNode $inner): bool => 'p' === $inner->tag && self::words($inner->text()) >= 20)) > 0)) > 1;
     }
