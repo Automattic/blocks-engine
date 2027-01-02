@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\ResponsiveCorrespondence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -35,6 +36,8 @@ final class PresetCascade
 
     /** Element-token marker: the element's start-tag attributes are listed as `attr:` tokens. */
     private const KNOWN_ATTRIBUTES = 'attrs:known';
+    /** The attribute that names a RichText carrier which is no `<mark>` (see RichTextMarkerSelector). */
+    private const CARRIER_ATTRIBUTE = 'data-blocks-engine-richtext-marker';
     private const STATE_PSEUDO = '/:(?:hover|focus-visible|focus-within|focus|active)\b|(?<!:not\(|\\\\):disabled\b/i';
 
     /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,outranks_preset_class:bool,values:list<string>}>> `!important` rules per property family, with the values they declare. */
@@ -709,6 +712,9 @@ final class PresetCascade
         foreach (array('classes' => 'class:', 'ids' => 'id:') as $key => $prefix) {
             foreach ($compound[$key] ?? array() as $value) if (!isset($tokens[$prefix . $value])) return false;
         }
+        foreach ($compound['attributes'] ?? array() as $attribute) {
+            if (self::CARRIER_ATTRIBUTE === $attribute['name'] && !self::mayCarryRichText((string) $attribute['value'], $tokens)) return false;
+        }
         foreach ($compound['any'] ?? array() as $group) {
             $possible = false;
             foreach ($group['alternatives'] as $alternative) {
@@ -716,6 +722,24 @@ final class PresetCascade
                 if (array() === $subjects || self::stateSubjectMatches($subjects[array_key_last($subjects)], $tokens)) $possible = true;
             }
             if (!$possible) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether an element with these tokens can be the RichText carrier with
+     * this marker. A rule for an inline button, label or span in a line of
+     * text names its carrier by this attribute on any tag, so without this
+     * check it would count as a state rule of every block. Its own start tag
+     * shows the attribute; without one, only an inline tag can hold it.
+     *
+     * @param array<string,true> $tokens
+     */
+    private static function mayCarryRichText(string $marker, array $tokens): bool
+    {
+        if (isset($tokens[self::KNOWN_ATTRIBUTES])) return isset($tokens['attr:' . self::CARRIER_ATTRIBUTE . '=' . strtolower($marker)]);
+        foreach ($tokens as $token => $_) {
+            if (str_starts_with((string) $token, 'tag:')) return in_array(substr($token, 4), RichTextInlineTags::ALLOWED, true);
         }
         return true;
     }

@@ -95,6 +95,7 @@ foreach (array(
 // #8402: candidate selection must cover both the original and bound tag,
 // while an undecidable reader still uses the original conservative checks.
 $reader = '[style*="color:red"]';
+$carrierState = ':where(mark[style*="--blocks-engine-richtext-marker:a;"],[data-blocks-engine-richtext-marker="a"]):hover';
 foreach (array(
     'new preset class' => array('.has-accent' . $reader, '<p>', 'lead', array('has-accent'), true, 'style_selector'),
     'unknown start tag cannot match new class' => array('.has-accent' . $reader, '<p>', 'lead', array('has-accent'), false, null),
@@ -116,6 +117,12 @@ foreach (array(
     'relational style reader guards the related element' => array('.other:has(>.lead' . $reader . ')', '<p>', 'lead', array(), true, 'style_selector'),
     'unreadable function around a style reader is universal' => array('.other:nth-child(1 of ' . $reader . ') span', '<p>', 'lead', array(), true, 'style_selector'),
     'memo distinguishes a present attribute' => array('.lead[data-copy]' . $reader, '<p data-copy="">', 'lead', array(), true, 'style_selector'),
+    // A carrier's state rule names any tag by the carrier attribute, which only inline elements hold.
+    'carrier state leaves a block' => array($carrierState, '<div>', 'lead', array(), true, null),
+    'carrier state leaves a block without a start tag' => array($carrierState, '<nav>', 'lead', array(), false, null),
+    'carrier state leaves another carrier' => array($carrierState, '<span data-blocks-engine-richtext-marker="b">', 'lead', array(), true, null),
+    'carrier state guards its carrier' => array($carrierState, '<span data-blocks-engine-richtext-marker="a">', 'lead', array(), true, 'state_variant'),
+    'carrier state guards an inline element without a start tag' => array($carrierState, '<span>', 'lead', array(), false, 'state_variant'),
     'state refusal takes precedence' => array('.lead:hover' . $reader, '<p>', 'lead', array(), true, 'state_variant'),
 ) as $name => [$selector, $tag, $classes, $added, $known, $expectedReason]) {
     $cascade = new PresetCascade(array());
