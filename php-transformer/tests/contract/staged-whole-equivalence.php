@@ -60,6 +60,20 @@ $slugs = static fn (array $plan): array => array_values(array_map(static fn (arr
 $assert($slugs($whole) === $slugs($staged), 'both drivers extract the same template parts', json_encode(array($slugs($whole), $slugs($staged))));
 $assert(str_contains($wholePages['about.html'] ?? '', 'color:#123456') || str_contains(implode('', array_column($whole['assets'] ?? array(), 'content')), '#123456'), 'the whole driver applies the stylesheet only the inner pages link');
 
+$hookInput = array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<header class="masthead"><p>Site name</p></header><main><p data-home="yes">Home copy</p></main>',
+    'about.html' => '<header class="masthead"><p>Site name</p></header><main><p data-about="yes">About copy</p></main>',
+), 'script_hooks' => array('index.html' => 'document.querySelector(".masthead"); node.dataset.home;', 'about.html' => 'node.dataset.about;'));
+$wholeResult = $compiler->compile($hookInput)->toArray();
+$shared = $compiler->prepareShared($hookInput);
+$receipts = array();
+foreach (array_keys($hookInput['files']) as $path) $receipts[] = $compiler->compilePreparedPage($shared, $compiler->preparePage($hookInput, $shared, $path));
+$stagedResult = $compiler->compose($shared, $receipts)->toArray();
+$wholeHooks = $wholeResult['source_reports']['wordpress_site_plan']['script_hooks'] ?? array();
+$stagedHooks = $stagedResult['source_reports']['wordpress_site_plan']['script_hooks'] ?? array();
+$assert(2 === count($wholeHooks) && $wholeHooks === $stagedHooks, 'script hook maps agree across both drivers and remain page-local', json_encode(array($wholeHooks, $stagedHooks)));
+$assert($byPath($wholeResult['source_reports']['wordpress_site_plan'] ?? array()) === $byPath($stagedResult['source_reports']['wordpress_site_plan'] ?? array()), 'script hook markup agrees across both drivers');
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "staged/whole equivalence FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);

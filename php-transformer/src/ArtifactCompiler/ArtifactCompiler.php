@@ -177,9 +177,11 @@ final class ArtifactCompiler
 
     /**
      * @param array<string, mixed> $artifact
+     * @param array<string, mixed> $options `script_hooks` is script text for the entry document or a map keyed by source path. Staged callers put the same field on the artifact.
      */
-    public function compile(array $artifact): TransformerResult
+    public function compile(array $artifact, array $options = array()): TransformerResult
     {
+        if (isset($options['script_hooks'])) $artifact['script_hooks'] = $options['script_hooks'];
         return $this->pages->cssRuleTrees->run(fn () => $this->compileWithCssRuleTrees($artifact));
     }
 
@@ -467,6 +469,11 @@ final class ArtifactCompiler
         }
         $normalized['runtime_declarations'] = RuntimeDeclarations::normalizeList($normalized['runtime_declarations']);
         $compiledSite = $this->reports->compiledSiteReport($normalized, $entryPath, $documents['documents'], $assets, $blockTypes, $serializedBlocks, $entryBlocks['shell_artifacts'], $compiledHtmlDocuments, $inlineShellCompilation['artifacts'], ArrayField::array($entryBlocks, 'document_root_markers'), ArrayField::array($entryBlocks, 'design_usage'), $authoredFiles);
+        $hookEvidence = array();
+        foreach (array($entryPath => $entryBlocks) + $compiledHtmlDocuments as $path => $document) {
+            if (isset($document['script_hook_evidence'])) $hookEvidence[$path] = $document['script_hook_evidence'];
+        }
+        if (array() !== $hookEvidence) $compiledSite['script_hook_evidence'] = $hookEvidence;
         $compiledSite['source_css_bytes'] = $normalized['source_css_bytes'];
         $compiledSite['runtime_entity_records'] = $runtimeEntityRecords;
         // The theme's class namespace: the site plan publishes engine classes in it.

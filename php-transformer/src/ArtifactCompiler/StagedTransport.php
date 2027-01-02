@@ -334,6 +334,7 @@ trait StagedTransport
         // The page's own sidecar ends here: composition keeps the site-wide
         // evidence the shared plan holds, so a receipt carries only its row.
         foreach ($pageArtifact['files'] as &$pageFile) {
+            unset($pageFile['script_hooks']);
             if (!isset($pageFile[BoxTree::SIDECAR_SOURCE_FIELD])) continue;
             $pageFile['content'] = '';
             unset($pageFile['content_base64']);
