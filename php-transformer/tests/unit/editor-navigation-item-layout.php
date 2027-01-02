@@ -34,15 +34,15 @@ $menu = static fn (string $box): string => '<style>.menu{display:flex;flex:1 1 a
 $label = '/>\.wp-block-navigation-item__label\[contenteditable\]:not\(:has\(\*\)\)\{[^{}]*';
 
 [, $css] = $compile($menu('display:flex;align-items:center;justify-content:center;height:100%'));
-$assert(1 === preg_match('/\.editor-styles-wrapper [^{}]*\.wp-block-navigation[^{}]*>\.wp-block-navigation__container\{flex:inherit\}/', $css), 'the editor list hands the menu its flex on to the items', $css);
+$assert(1 === preg_match('/\.editor-styles-wrapper [^{}]*\.wp-block-navigation[^{}]*>\.wp-block-navigation__container\{flex-grow:1;flex-shrink:inherit;flex-basis:inherit\}/', $css), 'the editor list hands the menu its flex on to the items', $css);
 $assert(1 === preg_match($label . 'display:flex;align-items:center;justify-content:center;height:100%/', $css), 'the editor label takes the layout of the box around its text', $css);
 
 [, $css] = $compile($menu('display:block'));
 $assert(0 === preg_match($label . 'display:/', $css), 'a label in a plain box keeps its own display', $css);
 $support = static fn (array $result): string => implode("\n", array_column(array_filter($result['assets'] ?? array(), static fn (array $asset): bool => 'editor' !== ( $asset['stylesheet_target'] ?? 'both' )), 'content'));
-$assert(! str_contains($support(( new HtmlTransformer() )->transform($menu('display:block'))->toArray()), '{flex:inherit}'), 'the published stylesheets do not hold the rule for the editor list');
+$assert(! str_contains($support(( new HtmlTransformer() )->transform($menu('display:block'))->toArray()), 'flex-shrink:inherit'), 'the published stylesheets do not hold the rule for the editor list');
 [, $css] = $compile(str_replace('flex-grow:inherit', 'flex-grow:1', $menu('display:block')));
-$assert(! str_contains($css, '{flex:inherit}'), 'a menu whose items state their own flex gets no rule for the editor list', $css);
+$assert(! str_contains($css, 'flex-shrink:inherit'), 'a menu whose items state their own flex gets no rule for the editor list', $css);
 
 $submenu = static fn (string $link): string => '<style>.menu{display:flex;list-style:none}.row{display:flex}.link{' . $link . '}.sub{position:absolute;display:none}</style><nav><ul class="menu"><li><div class="row"><a class="link" href="/work/" aria-haspopup="true">Work</a></div><ul class="sub"><li><a href="/a/">Alpha</a></li><li><a href="/b/">Beta</a></li></ul></li><li><div class="row"><a class="link" href="/contact/">Contact</a></div></li></ul></nav>';
 $button = '/>button\.wp-block-navigation-item__content\{[^{}]*width:stretch\}/';
