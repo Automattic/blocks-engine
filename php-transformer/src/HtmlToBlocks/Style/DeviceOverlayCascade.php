@@ -32,6 +32,8 @@ final class DeviceOverlayCascade
     private array $widths = array();
     /** @var array<string,array<string,mixed>> */
     private array $selectors = array();
+    /** @var array<string,string> Lowercase tag name each selector's subject must have, when it names one. */
+    private array $subjectTags = array();
     /** @var array<string,mixed> */
     private array $index;
     private string $collection;
@@ -126,6 +128,8 @@ final class DeviceOverlayCascade
                 if (!$selector['parsed']['supported'] || StyleResolver::selectorCarriesPseudoState($text)) continue;
                 $selectors[] = $text;
                 $this->selectors[$text] = $selector['parsed'];
+                $type = $selector['parsed']['compounds'][array_key_last($selector['parsed']['compounds'])]['type'] ?? null;
+                if (null !== $type) $this->subjectTags[$text] = strtolower($type);
                 if (!isset($this->swapped[$text]) && self::readsReplay($text, $tokens)) $this->swapped[$text] = true;
                 $swapped = $swapped || isset($this->swapped[$text]);
             }
@@ -278,13 +282,18 @@ final class DeviceOverlayCascade
     {
         if (isset($this->applicable[$element])) return $this->applicable[$element];
         $rules = array();
+        $tag = strtolower($element->tagName);
         foreach ($this->captured->styleRuleCandidates($element, $this->collection, $this->index) as $rule) {
             if (!$rule['swapped']) {
-                $matched = array_filter($rule['selectors'], fn(string $selector): bool => $this->captured->matches($element, $selector, $this->selectors[$selector])['matches']);
+                // A reset lists every tag name there is; only the element's own can match.
+                $matched = array();
+                foreach ($rule['selectors'] as $selector) {
+                    if ($tag === ($this->subjectTags[$selector] ?? $tag) && $this->captured->matches($element, $selector, $this->selectors[$selector])['matches']) $matched[] = $selector;
+                }
                 if (array() === $matched) continue;
                 // Keep the shared rule record unless this element needs a
                 // narrower selector list (and thus a different specificity).
-                if (count($matched) !== count($rule['selectors'])) $rule['selectors'] = array_values($matched);
+                if (count($matched) !== count($rule['selectors'])) $rule['selectors'] = $matched;
             }
             $rules[] = $rule;
         }
