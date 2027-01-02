@@ -951,6 +951,8 @@ final class CssSelectorMatcher
     private static int $compoundBytes = 0;
     /** Text of every compound parsed so far, nested ones counted at each level. */
     private static int $compoundTextRead = 0;
+    /** Compounds parsed from their text so far, for tests. */
+    public static int $compoundParses = 0;
     private const COMPOUND_BYTE_BUDGET = 131072;
 
     /** @return array{compound: array<string, mixed>, suffix: array{start: int, end: int}|null, type_span: array{start: int, end: int, name: string}|null}|null Spans count from the start of the compound. */
@@ -960,6 +962,7 @@ final class CssSelectorMatcher
         if ( array_key_exists($key, self::$compounds) ) {
             return self::$compounds[$key];
         }
+        ++self::$compoundParses;
         $parsed = self::parseCompound($source, $isRightmost);
         self::$compoundTextRead += strlen($source);
         self::$compoundBytes += strlen($key);
