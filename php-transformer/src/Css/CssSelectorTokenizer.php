@@ -41,44 +41,17 @@ final class CssSelectorTokenizer
         $combinators = array();
         $compoundSpans = array();
         $combinatorSpans = array();
-        $state = CssSyntaxScanner::state();
         $compoundStart = null;
         $whitespaceStart = null;
         $length = strlen($selector);
 
         for ( $offset = 0; $offset < $length; ) {
             $character = $selector[ $offset ];
-            $topLevel = CssSyntaxScanner::isTopLevel($state);
-            $next = CssSyntaxScanner::inertEnd($selector, $offset, $state, " \t\n\r\f,{};|>+~");
-            $inert = $next > $offset;
-            if ( ! $inert ) {
-                $next = CssSyntaxScanner::consume($selector, $offset, $state);
-                if ( null === $next ) {
-                    return $unsupported();
-                }
-            }
-            if ( ! $topLevel || ( ! $inert && $next !== $offset + 1 ) ) {
-                // An escape is one lexical unit, but it can also be the first
-                // byte of a compound (including after descendant whitespace).
-                if ( $topLevel && '\\' === $character ) {
-                    if ( null === $compoundStart ) {
-                        $compoundStart = $offset;
-                    } elseif ( null !== $whitespaceStart ) {
-                        self::appendCompound($selector, $compoundStart, $whitespaceStart, $compounds, $compoundSpans);
-                        $combinators[] = ' ';
-                        $combinatorSpans[] = array( 'start' => $whitespaceStart, 'end' => $offset );
-                        $compoundStart = $offset;
-                    }
-                    $whitespaceStart = null;
-                }
-                $offset = $next;
-                continue;
-            }
             if ( CssSyntaxScanner::isCssWhitespace($character) ) {
                 if ( null !== $compoundStart && null === $whitespaceStart ) {
                     $whitespaceStart = $offset;
                 }
-                $offset = $next;
+                ++$offset;
                 continue;
             }
             if ( ',' === $character || '{' === $character || '}' === $character || ';' === $character ) {
@@ -98,19 +71,32 @@ final class CssSelectorTokenizer
                 $offset += $combinatorLength;
                 continue;
             }
-            if ( null === $compoundStart ) {
-                $compoundStart = $offset;
-            } elseif ( null !== $whitespaceStart ) {
-                self::appendCompound($selector, $compoundStart, $whitespaceStart, $compounds, $compoundSpans);
-                $combinators[] = ' ';
-                $combinatorSpans[] = array( 'start' => $whitespaceStart, 'end' => $offset );
-                $compoundStart = $offset;
+            // A comment neither starts a compound nor ends whitespace.
+            if ( '/' !== $character || '*' !== ($selector[ $offset + 1 ] ?? '') ) {
+                if ( null === $compoundStart ) {
+                    $compoundStart = $offset;
+                } elseif ( null !== $whitespaceStart ) {
+                    self::appendCompound($selector, $compoundStart, $whitespaceStart, $compounds, $compoundSpans);
+                    $combinators[] = ' ';
+                    $combinatorSpans[] = array( 'start' => $whitespaceStart, 'end' => $offset );
+                    $compoundStart = $offset;
+                }
+                $whitespaceStart = null;
             }
-            $whitespaceStart = null;
-            $offset = $next;
+            // Plain text, an escape, or a whole string, comment or group.
+            $run = strcspn($selector, "\\\"'/()[] \t\n\r\f,{};|>+~", $offset);
+            if ( $run > 0 ) {
+                $offset += $run;
+                continue;
+            }
+            $next = '\\' === $character ? CssSyntaxScanner::escapeEnd($selector, $offset) : CssSyntaxScanner::matchingClose($selector, $offset);
+            if ( null === $next ) {
+                return $unsupported();
+            }
+            $offset = '\\' === $character ? $next : $next + 1;
         }
 
-        if ( ! CssSyntaxScanner::isComplete($state) || null === $compoundStart ) {
+        if ( null === $compoundStart ) {
             return $unsupported();
         }
         self::appendCompound($selector, $compoundStart, $whitespaceStart ?? $length, $compounds, $compoundSpans);

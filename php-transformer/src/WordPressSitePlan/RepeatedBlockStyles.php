@@ -101,7 +101,10 @@ final class RepeatedBlockStyles
         $styles = array();
         foreach ($markups as $markup) {
             if (!preg_match_all('/<[a-z][a-z0-9-]*\s[^>]*>/i', $markup, $tags)) continue;
-            foreach ($tags[0] as $tag) foreach (self::classes($tag) as $class) $styles[$class][HtmlTagScanner::attribute($tag, 'style')] = true;
+            foreach ($tags[0] as $tag) {
+                $attributes = HtmlTagScanner::attributes($tag);
+                foreach (self::classNames($attributes['class'] ?? '') as $class) $styles[$class][$attributes['style'] ?? ''] = true;
+            }
         }
         return $styles;
     }
@@ -609,7 +612,13 @@ final class RepeatedBlockStyles
     /** @return list<string> */
     private static function classes(string $tag): array
     {
-        return preg_split('/\s+/', trim(HtmlTagScanner::attribute($tag, 'class')), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        return self::classNames(HtmlTagScanner::attribute($tag, 'class'));
+    }
+
+    /** @return list<string> */
+    private static function classNames(string $attribute): array
+    {
+        return preg_split('/\s+/', trim($attribute), -1, PREG_SPLIT_NO_EMPTY) ?: array();
     }
 
     /**
