@@ -19,7 +19,7 @@ final class CssSelectorListCompactor
      */
     public static function stylesheet(string $css, bool $markerLists = false): string
     {
-        $key = hash('sha256', $css) . ($markerLists ? ':m' : '');
+        $key = hash('xxh128', $css) . ($markerLists ? ':m' : '');
         if ( isset(self::$stylesheets[ $key ]) ) {
             return self::$stylesheets[ $key ];
         }

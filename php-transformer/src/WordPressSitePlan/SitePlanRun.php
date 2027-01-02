@@ -371,9 +371,10 @@ final class SitePlanRun
      * EntityBindings::canonical() runs again after each pass that rewrites
      * page markup, so runtime anchors follow the final documents.
      *
+     * @param list<array<string,mixed>> $findings Findings measured before the plan, recorded after its own.
      * @return array<string,mixed>
      */
-    public static function plan(array $data, WordPressSitePlanInput $input, bool $strictMissingMedia, ?StepTimer $timer): array
+    public static function plan(array $data, WordPressSitePlanInput $input, bool $strictMissingMedia, ?StepTimer $timer, array $findings = array()): array
     {
         $run = new self($data, $input, $strictMissingMedia, $timer);
         $sourcePages = $run->compiled['pages'];
@@ -397,6 +398,7 @@ final class SitePlanRun
         }
         $plan = WordPressSitePlan::withTemplatePartBindingFindings($plan);
         $plan = WordPressSitePlan::withWholePageCandidateFindings($plan);
+        $plan = WordPressSitePlan::withFindings($plan, $findings);
         $plan['plan_identity'] ??= WordPressSitePlan::planIdentity($plan);
         WordPressSitePlan::assertValid($plan);
         return $plan;

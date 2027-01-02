@@ -198,7 +198,7 @@ final class UnreachableSelectorPruner
     /** @param bool $preserveIds Keep arms whose only absent tokens are IDs. */
     public function prune(string $css, bool $preserveIds = false): string
     {
-        $key = (int) $preserveIds . ':' . hash('sha256', $css);
+        $key = (int) $preserveIds . ':' . hash('xxh128', $css);
         if (isset($this->prunedStylesheets[$key])) return $this->prunedStylesheets[$key];
         // Reset inventories are recognizable before projection expands their
         // universal subjects into native-block and richtext alternatives.
