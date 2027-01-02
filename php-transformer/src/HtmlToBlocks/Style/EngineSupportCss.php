@@ -1648,11 +1648,12 @@ final class EngineSupportCss
             // landmark that scrolls its menu keeps its clip: released, the row
             // widens the page. So does a wrapper that also holds <main>: it
             // clips at the page edge, not at the menu, and the submenu opens
-            // inside it over the content.
+            // inside it over the content. In a dialog a submenu opens in the
+            // flow of the menu, and a menu longer than the screen has to scroll.
             $released = str_contains($serializedBlocks, NavigationPattern::SCROLLING_LANDMARK_CLASS)
                 ? '.wp-block-group:not(.' . NavigationPattern::SCROLLING_LANDMARK_CLASS . ')'
                 : '.wp-block-group';
-            $parts[] = ':where(' . $released . ':not(:has(main)):has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
+            $parts[] = ':where(' . $released . ':not(:has(main)):not(dialog *):has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
             if ( str_contains($serializedBlocks, NavigationPattern::UNCLIPPED_SUBMENU_CLASS) ) {
                 // Core positions the menu and its items, which would put the
                 // submenu's containing block inside the scrolling landmark and
