@@ -508,7 +508,7 @@ final class ThemeTemplates
      * @param array<int,array<string,mixed>> $taxonomyEntities Archive entities, including date archives before they split into the plan's date_archives field.
      * @param array<string,array<string,mixed>> $frames
      * @param array<string,string> $documentChrome Shared document chrome by template slug.
-     * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,prose_measure?:list<array{viewport:int,left:float,right:float,cap:string,font_size:string}>,separate?:bool,joined?:list<string>} $authoredPage
+     * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,prose_measure?:list<array{viewport:int,left:float,right:float,cap:string,font_size:string,rtl?:bool}>,separate?:bool,joined?:list<string>} $authoredPage
      *        The captured entry document's prose column, which pages authored
      *        after the import render in. `separate` when captured pages other
      *        than a lone entry page render through page.html.
@@ -687,7 +687,9 @@ final class ThemeTemplates
                     return 'clamp(' . self::px(min($start, $end)) . ',calc(' . round(100 * $slope, 6) . 'vw + ' . self::px($start - $slope * $first['viewport']) . '),' . self::px(max($start, $end)) . ')';
                 };
                 $left = $measureInset('left');
-                $right = 'max(' . $measureInset('right') . ',calc(100% - ' . $left . ' - ' . $last['cap'] . '))';
+                $right = $measureInset('right');
+                if (!empty($last['rtl'])) $left = 'max(' . $left . ',calc(100% - ' . $right . ' - ' . $last['cap'] . '))';
+                else $right = 'max(' . $right . ',calc(100% - ' . $left . ' - ' . $last['cap'] . '))';
                 $fontSize = $last['font_size'];
                 $attrs = BlockAttributes::encode(array('layout' => array('type' => 'default'), 'style' => array('spacing' => array('margin' => array('left' => $left, 'right' => $right)), 'typography' => array('fontSize' => $fontSize))));
                 $content = '<!-- wp:group ' . $attrs . ' --><div class="wp-block-group" style="margin-right:' . $right . ';margin-left:' . $left . ';font-size:' . $fontSize . '">' . $title . '<!-- wp:post-content {"layout":{"type":"default"}} /--></div><!-- /wp:group -->';

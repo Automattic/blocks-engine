@@ -268,11 +268,19 @@ final class SitePlanRun
      */
     private function siblingColumn(array $siblings): ?array
     {
-        $shared = array();
+        $shared = $measures = array();
         $carried = $observations = array();
         foreach ($this->initialDocuments as $document) {
             if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = self::proseColumn($document))) continue;
             // Pages that share a column can wrap it differently.
+            $measure = $observed['prose_measure'];
+            if (array() !== $measure) {
+                $measureKey = json_encode($measure);
+                $measures[$measureKey] ??= array('column' => array('prose_measure' => $measure), 'joined' => array());
+                $measures[$measureKey]['joined'][] = $document['source_path'];
+            }
+            unset($observed['prose_measure']);
+            if (null === $observed['prose_width'] && array() === $observed['prose_columns']) continue;
             $key = json_encode(array('prose_columns' => array_map(static fn(array $column): array => array_diff_key($column, array('wrappers' => true, 'text' => true)), $observed['prose_columns'])) + $observed);
             $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0, 'joined' => array(), 'texts' => array());
             ++$shared[$key]['pages'];
@@ -315,11 +323,16 @@ final class SitePlanRun
         });
         $best = null;
         foreach ($shared as $candidate) {
-            // A character cap is weaker evidence than a resolved column and
-            // should only set the template when siblings actually share it.
-            $relative = !empty($candidate['column']['prose_measure']);
-            if ($relative && ($candidate['pages'] < 2 || (null !== $best && empty($best['column']['prose_measure'])))) continue;
-            if (null === $best || (!$relative && !empty($best['column']['prose_measure'])) || array($candidate['carried'], $candidate['pages']) > array($best['carried'], $best['pages'])) $best = $candidate;
+            if (null === $best || array($candidate['carried'], $candidate['pages']) > array($best['carried'], $best['pages'])) $best = $candidate;
+        }
+        // Pages can share a character-capped introduction without sharing
+        // their widest text. Prefer that proven measure to an equally common
+        // ancestor width, which need not be the width of any paragraph.
+        foreach ($measures as $candidate) {
+            $count = count($candidate['joined']);
+            if ($count < 2 || $count < ($best['carried'] ?? 0)) continue;
+            if ($count === ($best['carried'] ?? 0) && (!empty($best['column']['prose_columns']) || !empty($best['column']['prose_measure']))) continue;
+            $best = $candidate + array('pages' => $count, 'carried' => $count);
         }
         return $best;
     }

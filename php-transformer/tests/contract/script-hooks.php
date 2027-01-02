@@ -18,6 +18,26 @@ $cases = array(
         'document.querySelector("[data-slides] [data-next], [data-status]");',
         2, array('data-slides' => '', 'data-next' => ''), array('inert_live_region_scaffolding'),
     ),
+    'icon-only controls in source order' => array(
+        '<style>.arrow{width:32px;height:32px}.arrow i{display:block;width:10px;height:10px;background:red}</style><div><button class="arrow" aria-label="Previous" data-direction="prev"><i></i></button><button class="arrow" aria-label="Next" data-direction="next"><i></i></button></div>',
+        'document.querySelectorAll("[data-direction]");',
+        2, array('aria-label' => 'Previous', 'data-direction' => 'prev'), array(),
+    ),
+    'empty and repeated text in source order' => array(
+        '<section><p data-count="first"></p><p data-count="second"></p><p data-count="third">Same</p><p data-count="fourth">Same</p></section>',
+        'node.dataset.count;',
+        4, array('data-count' => 'first'), array(),
+    ),
+    'retained and flattened inline formats' => array(
+        '<p>Count <span data-empty></span> <span class="counter" data-counter>04</span> <b data-bold>02</b> <strong data-strong>02</strong> <em data-em>02</em></p><button data-buy>Buy <span data-count>01</span> now</button>',
+        'document.querySelector("[data-empty], [data-counter], [data-bold], [data-strong], [data-em], [data-buy], [data-count]");',
+        6, array('data-counter' => '', 'data-bold' => '', 'data-strong' => '', 'data-em' => '', 'data-buy' => '', 'data-count' => ''), array('flattened_inline_text'),
+    ),
+    'inert subtrees' => array(
+        '<p>Before</p><template data-template><strong data-copy>A</strong></template><dialog data-dialog><p data-body>B</p></dialog><p>After</p>',
+        'document.querySelector("[data-template], [data-copy], [data-dialog], [data-body]");',
+        0, array(), array('template', 'template', 'closed_dialog', 'closed_dialog'),
+    ),
     'card button and folded frame' => array(
         '<article data-card><p>Read the card.</p><div data-frame><button data-buy>Buy now</button></div></article>',
         'document.querySelector("[data-card] [data-frame] [data-buy]");',
@@ -79,4 +99,18 @@ foreach ($cases as $label => [$html, $script, $count, $attributes, $reasons]) {
     $assert($attributes === array_replace($attributes, $actual) && !array_diff_assoc($attributes, $actual), "$label: source attributes survive", json_encode($actual));
     $assert($artifacts($base['source_reports']['wordpress_site_plan']) === array_map($stripHooks, $emitted), "$label: unhooked block bytes are unchanged");
     $assert(!str_contains(json_encode($result), 'EVIDENCE_ONLY_SENTINEL'), "$label: script text was not emitted");
+    if ('empty and repeated text in source order' === $label) {
+        preg_match_all('/<p class="[^"]*(be-hook-[a-f0-9]{16}(?:-x)*)[^\"]*">/', $markup, $carriers);
+        $values = array_map(static fn(string $class): string => $hooks[$class]['attributes']['data-count'] ?? '', $carriers[1]);
+        $assert(array('first', 'second', 'third', 'fourth') === $values, 'repeated text carriers pair with their source in order');
+    }
+    if ('icon-only controls in source order' === $label) {
+        $assert(array('prev', 'next') === array_column(array_column($hooks, 'attributes'), 'data-direction'), 'icon-only source values stay in order');
+        $groups = array_values(array_filter((new BlockMarkupIndex($markup))->tokens(), static fn(array $token): bool => 'group' === $token['name'] && str_contains($token['attributes'], 'be-hook-')));
+        foreach (array_keys($hooks) as $index => $class) {
+            $attrs = json_decode($groups[$index]['attributes'] ?? '{}', true);
+            $assert(str_contains($attrs['className'] ?? '', $class) && array('prev', 'next')[$index] === ($attrs['metadata']['blocksEngineControlBox']['data-direction'] ?? null), 'hook is on its own control group');
+        }
+        $assert(in_array(array('hook' => 'render_block_core/group', 'feature' => 'script_hooks'), $plan['theme']['bootstrap_units'], true), 'published control restores its hook class after restoring authored attributes');
+    }
 }

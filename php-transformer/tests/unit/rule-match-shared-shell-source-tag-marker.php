@@ -15,7 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity;
 // authored selector, which reaches the converted menu through the source-nav
 // marker. The one shared part must carry both, or home loses the menu's gap.
 $assert = static function (bool $condition, string $message): void { if (!$condition) throw new RuntimeException($message); };
-$files = array('style.css' => '.site-header nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px clamp(10px,2vw,30px)}@media(max-width:450px){.site-header nav{gap:4px 9px}}');
+$files = array('style.css' => '.site-header nav{flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px clamp(10px,2vw,30px)}.site-header nav{display:flex}@media(max-width:450px){.site-header nav{gap:4px 9px}}');
 foreach (array('index.html' => array('Home', true), 'about/index.html' => array('About', false)) as $path => [$title, $refused]) {
     $html = '<!doctype html><html data-blocks-engine-node-id="h"><head data-blocks-engine-node-id="hd"><title>' . $title . '</title><link rel="stylesheet" href="/style.css" data-blocks-engine-node-id="s"></head>'
         . '<body data-blocks-engine-node-id="b"><header class="site-header" data-blocks-engine-node-id="hr"><a class="logo" href="/" data-blocks-engine-node-id="lg">Example Shop</a>'
@@ -41,9 +41,10 @@ $assert(1 === count($headers), 'Both routes share one header part, got ' . count
 $assert(1 === preg_match('/<!-- wp:navigation (\{.*?\}) \/?-->/', $headers[0]['canonical_block_markup'], $navigation), 'The shared header holds one native navigation.');
 $classes = preg_split('/\s+/', json_decode($navigation[1], true)['className'] ?? '') ?: array();
 $css = implode("\n", array_column(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null)), 'content'));
-$assert(1 === preg_match('/([^{}]*)\{[^{}]*gap:4px clamp[^{}]*\}/', $css, $rule), 'The authored gap rule is emitted.');
-$assert(array() !== array_filter($classes, static fn(string $class): bool => str_starts_with($class, RuleMatchSelectorCompilation::CLASS_PREFIX) && str_contains($rule[1], '.' . $class)), 'The shared menu carries the class the compiled route selects.');
-$assert(1 === preg_match('/\.site-header :where\(\.([\w-]+)\)/', $rule[1], $marker), 'The refusing route keeps the authored selector: ' . $rule[1]);
+$assert(0 < preg_match_all('/([^{}]*)\{[^{}]*gap:4px clamp[^{}]*\}/', $css, $rules), 'The authored gap rule is emitted.');
+$selectors = implode(',', $rules[1]);
+$assert(array() !== array_filter($classes, static fn(string $class): bool => str_starts_with($class, RuleMatchSelectorCompilation::CLASS_PREFIX) && str_contains($selectors, '.' . $class)), 'The shared menu carries the class the compiled route selects.');
+$assert(1 === preg_match('/\.site-header :where\(\.([\w-]+)\)/', $selectors, $marker), 'The refusing route keeps the authored selector: ' . $selectors);
 $assert(in_array($marker[1], $classes, true), 'The shared menu carries ' . $marker[1] . ', which the refusing route selects; got ' . implode(' ', $classes) . '.');
 
 // Block JSON and saved HTML gain the marker together, folded wrappers

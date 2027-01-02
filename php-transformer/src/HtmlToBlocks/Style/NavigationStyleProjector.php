@@ -324,7 +324,11 @@ final class NavigationStyleProjector
         }
         if ( $this->session->runtimeBehaviorState()->emptyRuntimeTargetGenerated() ) {
             $selector = ':root .' . HtmlTransformer::EMPTY_RUNTIME_TARGET_CLASS . '.wp-block-group__placeholder';
-            $engineRules[] = $selector . '{flex-basis:auto!important;width:auto!important;min-width:10ch!important;min-height:1.2em!important}'
+            $engineRules[] = $selector . '{flex-basis:auto!important;width:auto!important;min-width:10ch!important}'
+                // Room for the label, unless the source gives the box a height.
+                // An empty column item has none: its own rule takes its height away.
+                . ':where(' . $selector . '){min-height:1.2em}'
+                . $selector . '.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\EmptyVisualSpacerLowering::EMPTY_FLEX_ITEM_COLUMN_CLASS . '{min-height:1.2em!important}'
                 . $selector . '>*{display:none!important}'
                 . $selector . '::before{content:"Dynamic content";display:block;opacity:.45;white-space:nowrap}';
         }
@@ -332,15 +336,13 @@ final class NavigationStyleProjector
             $selector = ':root .' . HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS . '.wp-block-group__placeholder';
             // A painted source layer holds geometry, not authored children, so
             // core's empty-group variation picker stacks unrelated layout
-            // controls at the top of the document. Withhold that picker, and
-            // reserve no height for it: the source layer is painted out of
-            // normal flow, so any reserved height displaces every block after
-            // it and moves the composition down the canvas. Leave its overflow
+            // controls at the top of the document. Withhold that picker: only
+            // it reserves height, so the group keeps the one its source gives
+            // it, and an empty layer takes no room. Leave its overflow
             // to the source: a hidden overflow makes the box a new formatting
             // context, and an empty clearfix group then clears only its own
             // floats, so the blocks after it slide up under a floated column.
-            $engineRules[] = $selector . '{min-height:0!important}'
-                . $selector . '>*{display:none!important}'
+            $engineRules[] = $selector . '>*{display:none!important}'
                 // Core's large empty-group placeholder has a more specific
                 // display declaration than the generic child selector.
                 . $selector . '>.components-placeholder.is-large{display:none!important}'

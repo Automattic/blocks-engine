@@ -118,7 +118,7 @@ final class DesignUsageCollector
     private array $prosePadding = array(0.0, 0.0);
     /** @var array<string,array{viewport:int,left:float,width:float}> */
     private array $proseColumns = array();
-    /** @var list<array{viewport:int,left:float,right:float,cap:string,font_size:string}> */
+    /** @var list<array{viewport:int,left:float,right:float,cap:string,font_size:string,rtl:bool}> */
     private array $proseMeasure = array();
     /** @var list<array{viewport:int,left:float,width:float}> Every body paragraph's column, per viewport. */
     private array $proseColumnCandidates = array();
@@ -310,7 +310,7 @@ final class DesignUsageCollector
             'element_count' => $this->elements,
         ) + (array() === $deviceVariables ? array() : array('device_variables' => $deviceVariables))
             + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)))
-            + (null !== $this->proseWidth || array() !== $this->proseColumns || array() === $this->proseMeasure ? array() : array('prose_measure' => $this->proseMeasure))
+            + (array() === $this->proseMeasure ? array() : array('prose_measure' => $this->proseMeasure))
             + (array() === $wrapperContexts ? array() : array('root_font_wrapper_contexts' => $wrapperContexts))
             + (array() === $this->otherFontFamilies ? array() : array('other_font_families' => $this->otherFontFamilies))
             + (array() === $headerOverlay ? array() : array('header_overlay' => array_map(static fn(array $row): array => array_map(self::number(...), $row), $headerOverlay)))

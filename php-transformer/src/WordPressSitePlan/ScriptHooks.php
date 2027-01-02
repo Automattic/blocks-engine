@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
@@ -35,7 +36,8 @@ final class ScriptHooks
         $classes = $edits = $reports = array();
         ksort($evidence, SORT_STRING);
         foreach ($evidence as $source => $document) {
-            $hooks = $unplaced = $candidates = $used = array();
+            $hooks = $unplaced = $candidates = $used = $matchedAnchors = $inlineOwners = $usedOwners = array();
+            $published = $plan[ClassPublisher::MAP_KEY] ?? array();
             $sourceRoots = $roots[$source] ?? array();
             foreach ($plan['pages'] as $page) {
                 if ($source !== $page['source_path']) continue;
@@ -47,21 +49,55 @@ final class ScriptHooks
             foreach ($sourceRoots as $root) self::expand($root, $units, $refs, $candidates);
             foreach ($document['rows'] as $ordinal => $row) {
                 $anchor = $document['anchors'][$ordinal] ?? null;
-                $best = null;
-                $score = 0;
-                foreach ($candidates as $candidateIndex => [$unit, $nodeIndex]) {
-                    if (isset($used[$candidateIndex]) && empty($anchor['folded']) && !$used[$candidateIndex]) continue;
-                    $node = $units[$unit]['nodes'][$nodeIndex];
-                    $match = self::score($row, $anchor, $node, $plan[ClassPublisher::MAP_KEY] ?? array());
-                    if ($match <= $score) continue;
-                    $best = $candidateIndex;
-                    $score = $match;
-                }
-                if (null === $best || (null === $anchor && in_array($row['reason'], array('superseded_navigation_toggle', 'closed_dialog', 'inert_live_region_scaffolding'), true))) {
+                if (in_array($row['reason'], array('template', 'closed_dialog', 'superseded_navigation_toggle'), true) || (null === $anchor && 'inert_live_region_scaffolding' === $row['reason'])) {
                     $unplaced[] = $row;
                     continue;
                 }
-                $used[$best] = !empty($anchor['folded']);
+                $anchorOrdinal = $anchor['ordinal'] ?? null;
+                $owner = null === $anchor ? ($document['inline_owners'][$ordinal] ?? null) : null;
+                $scope = null;
+                if (null !== $owner) {
+                    $ownerOrdinal = $owner['ordinal'];
+                    if (!array_key_exists($ownerOrdinal, $inlineOwners)) {
+                        $inlineOwners[$ownerOrdinal] = $matchedAnchors[$ownerOrdinal] ?? null;
+                        $ownerScore = 0;
+                        if (null === $inlineOwners[$ownerOrdinal]) foreach ($candidates as $at => [$unit, $nodeIndex]) {
+                            if (isset($usedOwners[$at])) continue;
+                            $node = $units[$unit]['nodes'][$nodeIndex];
+                            $match = self::score(array_replace($row, array('tag' => $owner['tag'], 'id' => '', 'text' => $owner['text'], 'classes' => array(), 'attributes' => array())), $owner, $node, $published);
+                            if ($match <= $ownerScore) continue;
+                            $inlineOwners[$ownerOrdinal] = $at;
+                            $ownerScore = $match;
+                        }
+                        if (null !== $inlineOwners[$ownerOrdinal]) $usedOwners[$inlineOwners[$ownerOrdinal]] = true;
+                    }
+                    $scope = $inlineOwners[$ownerOrdinal];
+                }
+                $scopeOffset = null;
+                if (null !== $scope) {
+                    [$scopeUnit, $scopeNode] = $candidates[$scope];
+                    $scopeOffset = $units[$scopeUnit]['nodes'][$scopeNode]['token']['offset'] ?? null;
+                }
+                $best = $matchedAnchors[$anchorOrdinal] ?? null;
+                if (null === $best) {
+                    $score = 0;
+                    foreach ($candidates as $candidateIndex => [$unit, $nodeIndex]) {
+                        if (isset($used[$candidateIndex])) continue;
+                        $node = $units[$unit]['nodes'][$nodeIndex];
+                        if (null !== $scopeOffset && ($candidateIndex <= $scope || $unit !== $scopeUnit || ($node['owner'] ?? null) !== $scopeOffset)) continue;
+                        $match = self::score($row, $anchor, $node, $published, null !== $scopeOffset);
+                        // Keep the first equally good carrier, in document order.
+                        if ($match <= $score) continue;
+                        $best = $candidateIndex;
+                        $score = $match;
+                    }
+                }
+                if (null === $best) {
+                    $unplaced[] = $row;
+                    continue;
+                }
+                $used[$best] = true;
+                if (null !== $anchorOrdinal) $matchedAnchors[$anchorOrdinal] = $best;
                 [$unit, $nodeIndex] = $candidates[$best];
                 $node = $units[$unit]['nodes'][$nodeIndex];
                 $occurrence = 0;
@@ -135,19 +171,29 @@ final class ScriptHooks
             if (!preg_match('/^<([\w:-]+)/', $event['tag'], $tag)) continue;
             $attributes = HtmlTagScanner::attributes($event['tag']);
             $tag = strtolower($tag[1]);
+            $savedTag = $tag;
             $parent = array_key_last($stack);
             $root = null !== $parent && !$stack[$parent][2];
             $node = $root ? $stack[$parent][1] : array('block' => '', 'ref' => null, 'classes' => array());
-            if ($root) $stack[$parent][2] = true;
+            if ($root) {
+                $stack[$parent][2] = true;
+                $metadata = $node['attrs']['metadata'] ?? array();
+                $box = $metadata['blocksEngineControlBox'] ?? null;
+                if (is_array($box)) {
+                    $attributes = array_replace($attributes, $box);
+                    $tag = $metadata['blocksEngineControlTagName'] ?? $tag;
+                }
+            }
+            if (!$root && null !== $parent) $node['owner'] = $stack[$parent][1]['token']['offset'];
             if (!$root && null !== $parent && 'tab-list' === $stack[$parent][1]['block'] && 'button' === $tag && 'tab' === ($attributes['role'] ?? '')) {
                 $node['tab_list'] = $stack[$parent][1]['token']['offset'];
                 $node['tab_index'] = $stack[$parent][3] ?? 0;
                 $stack[$parent][3] = $node['tab_index'] + 1;
             }
             $end = $offset + strlen($event['tag']);
-            $close = stripos($markup, '</' . $tag, $end);
+            $close = stripos($markup, '</' . $savedTag, $end);
             $text = false !== $close && $close - $end < 8192 && (null === $parent || $close < $stack[$parent][0]) ? substr($markup, $end, $close - $end) : '';
-            $nodes[] = array_replace($node, array('tag' => $tag, 'role' => $attributes['role'] ?? '', 'id' => $attributes['id'] ?? ($node['id'] ?? ''), 'classes' => array_values(array_unique(array_merge($node['classes'], self::tokens($attributes['class'] ?? '')))), 'text' => self::plain($text), 'markup' => $event['tag'], 'offset' => $offset));
+            $nodes[] = array_replace($node, array('tag' => $tag, 'attributes' => $attributes, 'role' => $attributes['role'] ?? '', 'id' => $attributes['id'] ?? ($node['id'] ?? ''), 'classes' => array_values(array_unique(array_merge($node['classes'], self::tokens($attributes['class'] ?? '')))), 'text' => self::plain($text), 'markup' => $event['tag'], 'offset' => $offset));
         }
         return $nodes;
     }
@@ -177,7 +223,7 @@ final class ScriptHooks
     }
 
     /** @param array<string,mixed> $row @param array<string,mixed>|null $anchor @param array<string,mixed> $node @param array<string,string> $published */
-    private static function score(array $row, ?array $anchor, array $node, array $published): int
+    private static function score(array $row, ?array $anchor, array $node, array $published, bool $scoped = false): int
     {
         $block = '' !== $node['block'] ? 'core/' . $node['block'] : '';
         if (str_contains($node['block'], '/')) $block = $node['block'];
@@ -188,18 +234,28 @@ final class ScriptHooks
         $sourceClasses = array_merge($row['classes'], array_map(static fn(string $class): string => $published[$class] ?? $class, $anchor['classes'] ?? array()));
         $common = count(array_intersect($sourceClasses, $node['classes']));
         $sameRole = '' !== ($row['attributes']['role'] ?? '') && $row['attributes']['role'] === ($node['role'] ?? '');
-        $landmark = $sameBlock && $sameTag && in_array($row['tag'], array('header', 'footer', 'aside', 'main', 'nav'), true);
-        if (!$id && !$landmark && (!$sameTag && !$sameBlock && !$sameRole || (!$text && 0 === $common && !$sameRole))) return 0;
-        if ('' === $node['block'] && !isset($node['tab_list']) && !in_array($node['tag'], array('a', 'mark', 'span', 'img', 'td', 'th'), true)) return 0;
-        if (null === $anchor && isset($node['token']) && !$id && !$sameRole && 0 === $common) return 0;
-        return 500 * (int) $id + 100 * (int) $sameBlock + 40 * (int) $text + 20 * (int) $sameTag + min(19, $common);
+        $matchingAttributes = count(array_intersect_assoc($row['attributes'], $node['attributes'] ?? array()));
+        $inline = 'flattened_inline_text' === $row['reason'] && null === $anchor;
+        $sameFormat = $sameTag || in_array(array($row['tag'], $node['tag']), array(array('b', 'strong'), array('strong', 'b'), array('i', 'em'), array('em', 'i')), true);
+        $inlineFormat = $inline && ($sameFormat || ('mark' === $node['tag'] && (0 < $common || 0 < $matchingAttributes || $id)));
+        if ('' === $node['block'] && !isset($node['tab_list']) && !RichTextInlineTags::isAllowed($node['tag']) && !in_array($node['tag'], array('td', 'th'), true)) return 0;
+        if ($inline && (!$inlineFormat || (!$id && isset($node['token'])))) return 0;
+        // A provenance anchor is evidence of retention on its own. The other
+        // signals distinguish surviving blocks of that type, or recover an
+        // identity when site composition changed the block (e.g. navigation).
+        $emptyInline = $scoped && $sameFormat && '' === $row['text'] && '' === $node['text'];
+        $compatibleTag = $sameTag || $sameRole || $inlineFormat;
+        $matchingIdentity = $text || $common > 0 || $matchingAttributes > 0 || $sameRole || $emptyInline;
+        if (!$sameBlock && !$id && (!$compatibleTag || !$matchingIdentity)) return 0;
+        if (null === $anchor && isset($node['token']) && !$id && !$sameRole && 0 === $common && 0 === $matchingAttributes) return 0;
+        return 1000 * (int) $sameBlock + 500 * (int) $id + 40 * (int) $text + 20 * (int) $sameTag + min(19, $common + $matchingAttributes) + (int) $sameRole;
     }
 
     /** @param array<string,mixed> $plan @param array<string,mixed> $units @param array<string,mixed> $edits @return array<string,mixed> */
     private static function apply(array $plan, array $units, array $edits): array
     {
         $before = $after = $positions = $writes = array();
-        $buttonClasses = array();
+        $buttonClasses = $groupClasses = array();
         $tabHooks = false;
         foreach ($edits as $key => $byNode) {
             $unit = $units[$key];
@@ -212,7 +268,10 @@ final class ScriptHooks
                     continue;
                 }
                 if ('button' === $node['block']) foreach ($classes as $class) $buttonClasses[$class] = true;
-                if (isset($node['token'])) {
+                if (isset($node['attrs']['metadata']['blocksEngineControlBox'])) foreach ($classes as $class) $groupClasses[$class] = true;
+                // Raw HTML has no className support. Its saved tag is the
+                // carrier; leave the block delimiter byte-for-byte alone.
+                if (isset($node['token']) && 'html' !== $node['block']) {
                     $token = $node['token'];
                     $attrs = $node['attrs'];
                     $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $added);
@@ -275,11 +334,16 @@ final class ScriptHooks
             }, $plan['pages']), RuntimeDeclarations::materialize($plan['runtime_declarations'], $plan['runtime_records']), $plan['runtime_entity_records']);
         }
         foreach ($plan['writes'] as &$write) {
-            if ('functions.php' === $write['target_path'] && ($buttonClasses || $tabHooks)) {
+            if ('functions.php' === $write['target_path'] && ($buttonClasses || $groupClasses || $tabHooks)) {
                 ksort($buttonClasses, SORT_STRING);
                 if ($buttonClasses) {
                     $write['payload']['data'] .= self::buttonRuntime(array_keys($buttonClasses));
                     $plan['theme']['bootstrap_units'][] = array('hook' => 'render_block_core/button', 'feature' => 'script_hooks');
+                }
+                if ($groupClasses) {
+                    ksort($groupClasses, SORT_STRING);
+                    $write['payload']['data'] .= self::groupRuntime(array_keys($groupClasses));
+                    $plan['theme']['bootstrap_units'][] = array('hook' => 'render_block_core/group', 'feature' => 'script_hooks');
                 }
                 if ($tabHooks) {
                     $write['payload']['data'] .= self::tabRuntime();
@@ -301,27 +365,51 @@ final class ScriptHooks
     public static function bootstrapSuffix(array $plan): string
     {
         if (!isset($plan['script_hooks'])) return '';
-        $classes = array();
+        $classes = $groups = array();
         $tabHooks = false;
         foreach (array('pages', 'templates', 'template_parts', 'synced_patterns') as $group) {
             foreach ($plan[$group] ?? array() as $document) {
                 $markup = $document['canonical_block_markup'];
                 if (!str_contains($markup, 'be-hook-')) continue;
                 foreach ((new BlockMarkupIndex($markup))->tokens() as $token) {
-                    if ($token['closing'] || !in_array($token['name'], array('button', 'tab-list'), true)) continue;
+                    if ($token['closing'] || !in_array($token['name'], array('button', 'group', 'tab-list'), true)) continue;
                     $attrs = json_decode($token['attributes'], true);
                     if ('tab-list' === $token['name']) {
                         $tabHooks = $tabHooks || isset($attrs['metadata']['blocksEngineScriptHookTabs']);
                         continue;
                     }
+                    if ('group' === $token['name'] && !isset($attrs['metadata']['blocksEngineControlBox'])) continue;
                     foreach (self::tokens((string) ($attrs['className'] ?? '')) as $class) {
-                        if (preg_match('/^be-hook-[a-f0-9]{16}(?:-x)*$/D', $class)) $classes[$class] = true;
+                        if (!preg_match('/^be-hook-[a-f0-9]{16}(?:-x)*$/D', $class)) continue;
+                        if ('group' === $token['name']) $groups[$class] = true;
+                        else $classes[$class] = true;
                     }
                 }
             }
         }
         ksort($classes, SORT_STRING);
-        return ($classes ? self::buttonRuntime(array_keys($classes)) : '') . ($tabHooks ? self::tabRuntime() : '');
+        ksort($groups, SORT_STRING);
+        return ($classes ? self::buttonRuntime(array_keys($classes)) : '') . ($groups ? self::groupRuntime(array_keys($groups)) : '') . ($tabHooks ? self::tabRuntime() : '');
+    }
+
+    /** @param list<string> $classes */
+    private static function groupRuntime(array $classes): string
+    {
+        // The generic render_block filter restores a control box's authored
+        // attributes. Restore the generated classes after that replacement.
+        return "\n" . '$blocks_engine_group_hooks = ' . BootstrapData::literal(array_fill_keys($classes, true)) . ";\n" . <<<'PHP'
+add_filter( 'render_block_core/group', static function ( string $content, array $block ) use ( $blocks_engine_group_hooks ): string {
+    if ( ! isset( $block['attrs']['metadata']['blocksEngineControlBox'] ) ) return $content;
+    $classes = preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY ) ?: array();
+    $hooks = array_intersect_key( array_fill_keys( $classes, true ), $blocks_engine_group_hooks );
+    if ( ! $hooks ) return $content;
+    $tags = new WP_HTML_Tag_Processor( $content );
+    if ( ! $tags->next_tag() ) return $content;
+    foreach ( $hooks as $class => $_ ) $tags->add_class( $class );
+    return $tags->get_updated_html();
+}, 20, 2 );
+PHP
+        . "\n";
     }
 
     private static function tabRuntime(): string

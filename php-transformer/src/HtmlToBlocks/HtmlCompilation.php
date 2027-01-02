@@ -1792,6 +1792,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             scriptHookEvidence: null === $scriptHooks ? array() : array(
                 'rows' => $scriptHooks->rows($this->session->runtimeSelectorState()->supersededSelectors()),
                 'anchors' => $classIdentity->rewrite($hookAnchors, $classReplacements),
+                'inline_owners' => $classIdentity->rewrite($scriptHooks->inlineOwners(), $classReplacements),
             )
         );
 

@@ -65,14 +65,14 @@ final class EditorRestingStateRuntime
         return $assets;
     }
 
-    public static function source(): string
+    public static function source(bool $fragmentEntries = false): string
     {
-        return "add_action( 'enqueue_block_editor_assets', static function (): void { wp_add_inline_script( 'wp-block-editor', " . var_export(self::script(), true) . ", 'after' ); } );";
+        return "add_action( 'enqueue_block_editor_assets', static function (): void { wp_add_inline_script( 'wp-block-editor', " . var_export(self::script($fragmentEntries), true) . ", 'after' ); } );";
     }
 
-    public static function script(): string
+    public static function script(bool $fragmentEntries = false): string
     {
-        return str_replace(array('__DEVICE_GATE__', '__DISABLED__'), array((string) json_encode(DeviceDocumentGroups::GATE_ATTRIBUTES), self::DISABLED_ATTRIBUTE), <<<'JS'
+        return strtr(<<<'JS'
 ( function( hooks, element, data, compose ) {
     if ( ! hooks || ! element || ! data || ! compose ) return;
     var createElement = element.createElement;
@@ -182,7 +182,7 @@ final class EditorRestingStateRuntime
                 var editor = menuUrl ? select( 'core/editor' ) : null;
                 if ( ! editor || ! editor.getCurrentPostAttribute || 0 === String( editor.getCurrentPostType() || 'wp_' ).indexOf( 'wp_' ) ) return false;
                 return linksToPage( menuUrl, editor.getCurrentPostAttribute( 'link' ) );
-            }, [ menuUrl ] );
+            }, [ menuUrl ] )__FRAGMENT_ENTRY__;
             element.useEffect( function() {
                 if ( ! linkClasses.length && ! autoHeight && ! disabled && ! current ) return;
                 var node = blockElement( props.clientId );
@@ -219,6 +219,10 @@ final class EditorRestingStateRuntime
         };
     }, 'withBlocksEngineRestingState' ) );
 } )( window.wp && window.wp.hooks, window.wp && window.wp.element, window.wp && window.wp.data, window.wp && window.wp.compose );
-JS);
+JS, array(
+            '__DEVICE_GATE__' => (string) json_encode(DeviceDocumentGroups::GATE_ATTRIBUTES),
+            '__DISABLED__' => self::DISABLED_ATTRIBUTE,
+            '__FRAGMENT_ENTRY__' => $fragmentEntries ? ' || ( !! menuUrl && attributes.metadata && true === attributes.metadata.blocksEngineCurrentFragmentEntry )' : '',
+        ));
     }
 }

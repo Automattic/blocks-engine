@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeScriptEvidenceAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -18,12 +19,20 @@ final class ScriptHookEvidence
     private SplObjectStorage $elements;
     /** @var list<array<string,mixed>> */
     private array $rows = array();
+    private int $blockOrdinal = 0;
+    /** @var SplObjectStorage<DOMElement, array<string,mixed>> */
+    private SplObjectStorage $owners;
+    /** @var SplObjectStorage<DOMElement, DOMElement> */
+    private SplObjectStorage $inlineParents;
 
     public function __construct(DOMElement $body, string $script)
     {
         $this->elements = new SplObjectStorage();
+        $this->owners = new SplObjectStorage();
+        $this->inlineParents = new SplObjectStorage();
         ['names' => $names, 'tags' => $tags, 'dataset' => $dataset] = (new RuntimeScriptEvidenceAnalyzer())->hookVocabulary($script);
         $scoped = new SplObjectStorage();
+        $inert = new SplObjectStorage();
         foreach (array_merge(array($body), SourceDom::descendantElements($body)) as $element) {
             $tag = strtolower($element->tagName);
             $id = $element->getAttribute('id');
@@ -41,19 +50,51 @@ final class ScriptHookEvidence
                 }
                 if (count($attributes) < 48) $attributes[$name] = mb_strcut($attribute->nodeValue ?? '', 0, 512, 'UTF-8');
             }
-            $inside = $element->parentNode instanceof DOMElement && $scoped->contains($element->parentNode);
+            $parent = $element->parentNode;
+            $inertReason = $parent instanceof DOMElement ? ($inert[$parent] ?? null) : null;
+            $inertReason ??= match (true) {
+                'template' === $tag => 'template',
+                'dialog' === $tag && !$element->hasAttribute('open') => 'closed_dialog',
+                default => null,
+            };
+            if (null !== $inertReason) $inert[$element] = $inertReason;
+            $inside = $parent instanceof DOMElement && $scoped->contains($parent);
             if ($inside || $target) $scoped->attach($element);
             if (!$target && !($inside && isset($tags[$tag]))) continue;
             $text = self::text($element->textContent);
-            $reason = match (true) {
-                'dialog' === $tag && !$element->hasAttribute('open') => 'closed_dialog',
+            $container = RichTextInlineTags::isAllowed($tag) && $parent instanceof DOMElement ? self::textContainer($parent) : null;
+            if (null !== $container) $this->inlineParents[$element] = $container;
+            $reason = $inertReason ?? match (true) {
                 '' === $text && ($element->hasAttribute('aria-live') || in_array($attributes['role'] ?? '', array('status', 'alert', 'log'), true)) => 'inert_live_region_scaffolding',
+                null !== $container => 'flattened_inline_text',
                 default => 'no_retained_element',
             };
             $this->elements[$element] = count($this->rows);
             $this->rows[] = array('tag' => $tag, 'id' => mb_strcut($id, 0, 512, 'UTF-8'), 'classes' => array_slice($classes, 0, 48), 'attributes' => $attributes, 'text' => $text, 'reason' => $reason);
             if (count($this->rows) >= self::MAX_ELEMENTS) break;
         }
+    }
+
+    private static function textContainer(DOMElement $parent): ?DOMElement
+    {
+        do {
+            $tag = strtolower($parent->tagName);
+            if (in_array($tag, array('p', 'button', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'td', 'th', 'label'), true)) return $parent;
+            if (!RichTextInlineTags::isAllowed($tag)) return null;
+            $parent = $parent->parentNode;
+        } while ($parent instanceof DOMElement);
+        return null;
+    }
+
+    /** @return array<int,array<string,mixed>> */
+    public function inlineOwners(): array
+    {
+        $owners = array();
+        foreach ($this->inlineParents as $inline) {
+            $parent = $this->inlineParents[$inline];
+            if (isset($this->owners[$parent])) $owners[$this->elements[$inline]] = $this->owners[$parent];
+        }
+        return $owners;
     }
 
     public static function text(string $text): string
@@ -68,6 +109,7 @@ final class ScriptHookEvidence
         $selectors = array_fill_keys($superseded, true);
         foreach ($this->elements as $element) {
             if (!in_array(strtolower($element->tagName), array('button', 'a', 'input'), true)) continue;
+            if (in_array($rows[$this->elements[$element]]['reason'], array('template', 'closed_dialog'), true)) continue;
             $id = $element->getAttribute('id');
             if (isset($selectors['#' . $id]) || array_intersect_key($selectors, array_fill_keys(array_map(static fn(string $class): string => '.' . $class, SourceDom::classNames($element)), true))) {
                 $rows[$this->elements[$element]]['reason'] = 'superseded_navigation_toggle';
@@ -82,15 +124,20 @@ final class ScriptHookEvidence
         foreach ($blocks as $block) {
             $name = $block['blockName'] ?? '';
             $attributes = $block['attrs'] ?? array();
+            $ordinal = ++$this->blockOrdinal;
             foreach ($block['_source_provenance_ids'] ?? array($block['_source_provenance_id'] ?? null) as $id) {
                 $element = is_int($id) ? $provenance->sourceElement($id) : null;
                 if (!$element instanceof DOMElement) continue;
                 $anchor = array(
                     'name' => $name,
+                    'ordinal' => $ordinal,
                     'anchor' => (string) ($attributes['anchor'] ?? ''),
                     'classes' => array_values(array_filter(SourceDom::tokens((string) ($attributes['className'] ?? '')))),
                     'text' => self::text(html_entity_decode(strip_tags(implode('', array_filter($block['innerContent'] ?? array(), 'is_string'))), ENT_QUOTES | ENT_HTML5, 'UTF-8')),
                 );
+                if (self::textContainer($element) === $element && (!isset($this->owners[$element]) || 'core/button' === $name)) {
+                    $this->owners[$element] = $anchor + array('tag' => strtolower($element->tagName));
+                }
                 if ($this->elements->contains($element)) {
                     $index = $this->elements[$element];
                     if (!isset($anchors[$index]) || !empty($anchors[$index]['folded']) || 'core/button' === $name) $anchors[$index] = $anchor;
