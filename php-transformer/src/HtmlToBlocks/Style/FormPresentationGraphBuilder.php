@@ -3278,6 +3278,7 @@ final class FormPresentationGraphBuilder
             $rules[] = array( 'inline' => true, 'selector' => '[style]', 'declarations' => CssRuleAnalyzer::declarations($inline, array_merge($allowed, self::BORDER_SIDES)), 'condition' => null, 'path' => 'inline-style', 'hash' => hash('sha256', $inline), 'order' => PHP_INT_MAX, 'specificity' => 10000 );
         }
         $base = array(); $conditional = array(); $matched = 0;
+        $allowed = array_fill_keys($allowed, true);
         foreach ( $rules as $rule ) {
             $match = ! empty($rule['inline']) ? array( 'supported' => true, 'matches' => true ) : $this->matchCache->matches($element, $rule['selector'], $rule['parsed_selector']);
             if ( ! $match['supported'] ) { $this->stylesheetDiagnostics[self::UNSUPPORTED_SELECTOR . $rule['selector']] = true; continue; }
@@ -3287,9 +3288,9 @@ final class FormPresentationGraphBuilder
                 $declarations = $expandFlex && 'flex' === $declaration['name'] ? $this->flexLonghands($declaration['value'])
                     : (in_array($declaration['name'], self::BORDER_SIDES, true) ? $this->borderSideLonghands($declaration['name'], $declaration['value']) : $this->flexFlowLonghands($declaration));
                 foreach ( $declarations as $name => $value ) {
-                    if ( ! in_array($name, $allowed, true) ) continue;
-                    $important = 1 === preg_match('/\s*!important\s*$/i', $value);
-                    $resolved = preg_replace('/\s*!important\s*$/i', '', $value) ?? $value;
+                    if ( ! isset($allowed[$name]) ) continue;
+                    $important = str_contains($value, '!') && 1 === preg_match('/\s*!important\s*$/i', $value);
+                    $resolved = $important ? preg_replace('/\s*!important\s*$/i', '', $value) ?? $value : $value;
                     $fact = array( 'value' => $resolved, 'path' => $rule['path'], 'hash' => $rule['hash'], 'selector' => $rule['selector'], 'order' => $rule['order'], 'declaration_order' => $declarationOrder, 'specificity' => $rule['specificity'], 'important' => $important, 'layer' => $rule['layer'] ?? null );
                     $encoded = null === $rule['condition'] ? null : json_encode($rule['condition']);
                     if ( null === $encoded ) $target =& $base; else { $conditional[$encoded] ??= array(); $target =& $conditional[$encoded]; }

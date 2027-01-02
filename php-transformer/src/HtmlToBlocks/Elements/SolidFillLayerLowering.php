@@ -202,6 +202,9 @@ final class SolidFillLayerLowering
         return $compounds;
     }
 
+    /** Attributes that name other elements by id. */
+    private const ID_REFERENCES = array('for', 'aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns', 'aria-activedescendant', 'list', 'form', 'headers', 'popovertarget', 'commandfor');
+
     /** Whether a link, label, ARIA relation or page script names the fill by its id. */
     public function referenced(DOMElement $fill): bool
     {
@@ -210,12 +213,15 @@ final class SolidFillLayerLowering
         if (str_contains($this->evidence->sourceScriptText(), $id)) return true;
         $document = $fill->ownerDocument;
         if (null === $document) return true;
-        foreach ($document->getElementsByTagName('*') as $element) {
+        // Few elements carry any of these attributes, and every layer asks.
+        $named = (new \DOMXPath($document))->query('//*[@href or @' . implode(' or @', self::ID_REFERENCES) . ']');
+        foreach (false === $named ? $document->getElementsByTagName('*') : $named as $element) {
             if ($element->isSameNode($fill)) continue;
             $href = SourceDom::attr($element, 'href');
             if (false !== ($hash = strpos($href, '#')) && rawurldecode(substr($href, $hash + 1)) === $id) return true;
-            foreach (array('for', 'aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns', 'aria-activedescendant', 'list', 'form', 'headers', 'popovertarget', 'commandfor') as $attribute) {
-                if (in_array($id, SourceDom::tokens(SourceDom::attr($element, $attribute)), true)) return true;
+            foreach (self::ID_REFERENCES as $attribute) {
+                $ids = SourceDom::attr($element, $attribute);
+                if ('' !== $ids && in_array($id, SourceDom::tokens($ids), true)) return true;
             }
         }
         return false;

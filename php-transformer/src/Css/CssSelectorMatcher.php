@@ -1510,7 +1510,7 @@ final class CssSelectorMatcher
     /** @param array<string, mixed> $compound */
     private static function matchesCompound(DOMElement $element, array $compound, ?CssSelectorMatchCache $cache, int &$steps): bool
     {
-        if ( null !== $compound['type'] && 0 !== strcasecmp($element->tagName, $compound['type']) ) {
+        if ( null !== $compound['type'] && $compound['type'] !== ( $tag = $element->tagName ) && 0 !== strcasecmp($tag, $compound['type']) ) {
             return false;
         }
         $actualId = array() !== $compound['ids'] ? (null !== $cache ? ($cache->attribute($element, 'id') ?? '') : $element->getAttribute('id')) : '';
