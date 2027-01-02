@@ -289,9 +289,8 @@ trait StagedTransport
         $stageCompiler->pages->repeatedSubtrees = ArrayField::array($sharedPlan['analysis'], 'repeated_subtrees');
         $stageCompiler->pages->sharedPageFrame = ArrayField::array($sharedPlan['analysis'], 'shared_page_frame');
 
-        $selectorEvidence = $sharedPlan['analysis']['site_selector_evidence'] ?? null;
-        if (is_array($selectorEvidence) && '' !== ($sharedPlan['analysis']['sidecar_selector_evidence'] ?? '')) $selectorEvidence[] = $sharedPlan['analysis']['sidecar_selector_evidence'];
-        $stageCompiler->stylesheets->resetSiteSelectorPruner(null === $selectorEvidence ? null : static fn () => $analysis->selectorPruner($selectorEvidence, $pageArtifact['files']));
+        $selectorEvidence = self::selectorEvidence($sharedPlan['analysis']);
+        $stageCompiler->stylesheets->resetSiteSelectorPruner(null === $selectorEvidence ? null : static fn () => $analysis->selectorPruner($selectorEvidence, $pageArtifact['files'], $sharedPlan['analysis']['site_selector_facts'] ?? null));
         $localTrees = new BoxTreeIndex($pageArtifact['files']);
         $stageCompiler->pages->usePreparedSourceEvidence($analysis->boxTrees(), $localTrees, static fn (): bool => $sharedPlan['analysis']['purchase_affordance'] ?? $analysis->purchaseAffordance($pageArtifact['files'], $files, $localTrees));
 
@@ -1349,12 +1348,20 @@ trait StagedTransport
         return self::COMPACT_RECEIPT_SCHEMA === $schema;
     }
 
+    /** @param array<string,mixed> $analysis @return list<string|array{file:string}>|null */
+    private static function selectorEvidence(array $analysis): ?array
+    {
+        $evidence = $analysis['site_selector_evidence'] ?? null;
+        if (is_array($evidence) && '' !== ($analysis['sidecar_selector_evidence'] ?? '')) $evidence[] = $analysis['sidecar_selector_evidence'];
+        return $evidence;
+    }
+
     /** Shared-plan analysis: the normalized shared analysis plus the partition's entry and canonical facts. */
     private function sharedPlanAnalysis(array $normalized, array $partition, string $entryPath, array $artifact): array
     {
         $files = array_merge($normalized['files'], ...array_values($partition['pages']));
         $boxTrees = new BoxTreeIndex($files);
-        return array_merge($this->sharedAnalysis($normalized, array_keys($partition['pages'])), array(
+        $analysis = array_merge($this->sharedAnalysis($normalized, array_keys($partition['pages'])), array(
             'site_selector_evidence' => self::selectorEvidenceFileReferences($partition['site_selector_evidence'], $normalized['files']),
             'sidecar_selector_evidence' => $partition['sidecar_selector_evidence'],
             'sidecar_sources' => $partition['sidecar_sources'],
@@ -1376,6 +1383,12 @@ trait StagedTransport
             'captured_dialogs' => $partition['captured_dialogs'],
             'source_css_bytes' => $partition['source_css_bytes'],
         ), array() === $partition['href_conditions'] ? array() : array('href_conditions' => $partition['href_conditions']));
+        // Every page worker needs to know which names the site uses, and
+        // reading that out of the evidence costs a worker more than a small
+        // page's own conversion.
+        $evidence = self::selectorEvidence($analysis);
+        if (null !== $evidence) $analysis['site_selector_facts'] = (new PreparedPageAnalysis($normalized['files']))->selectorFacts($evidence);
+        return $analysis;
     }
 
     /**

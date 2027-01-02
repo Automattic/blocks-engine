@@ -61,6 +61,27 @@ final class UnusedCustomPropertyPruner
         }
     }
 
+    /** @return array{used: string, uncertain: bool, namespaces: array<string, string>} See UnreachableSelectorPruner::facts(). */
+    public function facts(): array
+    {
+        return array(
+            'used' => implode("\n", array_keys($this->used)),
+            'uncertain' => $this->uncertain,
+            'namespaces' => array_map(static fn (array $names): string => implode("\n", array_keys($names)), $this->namespaces),
+        );
+    }
+
+    /** @param array{used: string, uncertain: bool, namespaces: array<string, string>} $facts */
+    public static function fromFacts(array $facts): self
+    {
+        $names = static fn (string $text): array => '' === $text ? array() : array_fill_keys(explode("\n", $text), true);
+        $pruner = new self(array(), array());
+        $pruner->used = $names($facts['used']);
+        $pruner->uncertain = $facts['uncertain'];
+        $pruner->namespaces = array_map($names, $facts['namespaces']);
+        return $pruner;
+    }
+
     /** @param list<string> $stylesheets */
     public function withAdditionalStylesheets(array $stylesheets): self
     {
