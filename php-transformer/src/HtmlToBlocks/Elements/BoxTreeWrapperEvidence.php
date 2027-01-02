@@ -113,6 +113,9 @@ final class BoxTreeWrapperEvidence
      */
     private \SplObjectStorage $boundIds;
 
+    /** @var \SplObjectStorage<DOMElement, null> Numbered menu candidates, even without an accepted sidecar. */
+    private \SplObjectStorage $observedButtons;
+
     /** @var \SplObjectStorage<DOMElement, true> Unseen trees the page is saved without. */
     private \SplObjectStorage $omitted;
 
@@ -174,6 +177,7 @@ final class BoxTreeWrapperEvidence
     public function bindSourceDocument(DOMDocument $document, string $sourceHtml = ''): void
     {
         $ids = array();
+        $this->observedButtons = new \SplObjectStorage();
         $counts = array();
         $opened = array();
         foreach (iterator_to_array($document->getElementsByTagName('*')) as $element) {
@@ -184,6 +188,7 @@ final class BoxTreeWrapperEvidence
             }
             $id = BoxTree::pageNodeId($value);
             if ('' === $id) continue;
+            if ('button' === strtolower($element->tagName) && $element->hasAttribute('aria-controls')) $this->observedButtons->offsetSet($element);
             $counts[$id] = ($counts[$id] ?? 0) + 1;
             $ids[] = array($element, $id);
         }
@@ -317,6 +322,11 @@ final class BoxTreeWrapperEvidence
     public function nodeId(DOMElement $element): ?string
     {
         return $this->boundIds->offsetExists($element) ? $this->boundIds[$element] : null;
+    }
+
+    public function observedButton(DOMElement $element): bool
+    {
+        return isset($this->observedButtons) && $this->observedButtons->offsetExists($element);
     }
 
     /** Whether this route carries any usable evidence. */

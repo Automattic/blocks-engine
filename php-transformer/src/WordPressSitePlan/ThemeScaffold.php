@@ -47,6 +47,7 @@ final class ThemeScaffold
         if (!$published) {
             $actual = $bootstrap['canonical_payload'] ?? $bootstrap['payload']['data'] ?? null;
             $expected = ThemeBootstrap::functionsPhp($plan['assets'], $scriptLoading['scripts'], $plan['template_parts'], $plan['reference_tokens'], $plan['templates'], $plan['pages'], $plan['menus'], 'wordpress' === ($plan['theme']['runtime_emoji'] ?? null), $plan['theme']['document_roots'] ?? array(), $plan['quality']['fallbacks'] ?? array(), $collectionCss, $plan['theme']['post_date_months'] ?? array());
+            $expected .= ScriptHooks::bootstrapSuffix($plan);
             // The submitted bytes were already checked strictly. If generated
             // markup needed recovery, reproduce the source-less edit on the
             // expected bytes only; never repair a submitted plan here.

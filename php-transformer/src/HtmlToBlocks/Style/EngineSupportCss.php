@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowe
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RowlessTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
+use Automattic\BlocksEngine\PhpTransformer\Support\FillImageFigureCss;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ElementConversionPrelude;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackEmitter;
@@ -272,6 +273,16 @@ final class EngineSupportCss
             // Zero specificity: any author display (flex, none) still wins.
             $parts[] = ':where(mark.' . RichTextMaterializer::BLOCK_WRAPPER_CLASS . '){display:block}';
         }
+        // In the editor, a block line inside an inline wrapper can get an empty
+        // line above and below it: the ends of the wrapper, split by the block.
+        // As a block the wrapper has no such ends. Text before the wrapper
+        // would lose its line to it, so a page with any keeps its wrappers.
+        $line = '<mark\b[^>]*\bstyle=["\'][^>]*?display:block';
+        $wrapper = '<(?:span|strong|em|a|mark)\b(?![^>]*display:block)[^>]*>';
+        if ( 1 === preg_match('/' . $wrapper . '(?:\s*<[^>]*>)*?\s*' . $line . '/', $serializedBlocks)
+            && 1 !== preg_match('/[^>\s]\s*' . $wrapper . '(?:[^<]*' . $wrapper . ')*[^<]*' . $line . '/', $serializedBlocks) ) {
+            $parts[] = ':where(.editor-styles-wrapper [contenteditable] :is(span,strong,em,a,mark):has(mark[style*="display:block"])){display:block}';
+        }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS)) {
             // An absolutely positioned item without offsets sits where its
             // flex or grid container's alignment puts it. As an inline box the
@@ -338,8 +349,7 @@ final class EngineSupportCss
                 // Give Gutenberg a selectable block-root box over the same
                 // containing block the source image fills. Keep the image's
                 // authored flex/grid layout and percentage sizing intact.
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static}'
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block;height:100%}'
+                . FillImageFigureCss::CANVAS_DEFAULTS
                 // Such an image, or the layer it fills, can sit underneath later
                 // content. That content's boxes let clicks through to it where
                 // they hold nothing themselves.
@@ -471,6 +481,14 @@ final class EngineSupportCss
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::FILL_EMBED_FIGURE_CLASS . '.wp-block-embed{position:absolute}'
                 . $fill . '>.wp-block-embed__wrapper{height:100%}'
                 . $fill . '>.wp-block-embed__wrapper iframe{display:block;width:100%;height:100%}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SIZED_FRAME_EMBED_CLASS) ) {
+            // The theme prints the source's bare frame, which its rules or its
+            // container size. In the editor the figure takes those rules, and
+            // core's preview frame inside it would stay at 300 by 150 pixels.
+            $sized = SourceBlockAttributeProjector::SIZED_FRAME_EMBED_CLASS;
+            $parts[] = ':where(.editor-styles-wrapper figure.' . $sized . '){width:100%;height:100%}'
+                . '.editor-styles-wrapper figure.' . $sized . '>.wp-block-embed__wrapper,.editor-styles-wrapper figure.' . $sized . '>.wp-block-embed__wrapper>iframe{display:block;width:100%;height:100%;border:0}';
         }
         if ( str_contains($serializedBlocks, '<video') ) {
             $parts[] = 'video{max-width:100%}';

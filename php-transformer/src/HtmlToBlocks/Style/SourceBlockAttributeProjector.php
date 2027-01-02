@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperProp
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextLanguageDirection;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
+use Automattic\BlocksEngine\PhpTransformer\Support\FillImageFigureCss;
 
 /** Projects source identities and structural carriers onto canonical block attributes. */
 final class SourceBlockAttributeProjector
@@ -92,7 +93,7 @@ final class SourceBlockAttributeProjector
     public const PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS = 'blocks-engine-paragraph-line-box-image';
     /** A line-box figure whose source wrapper filled its container, whatever size the image on its line has. */
     public const LINE_WIDTH_IMAGE_FIGURE_CLASS = 'blocks-engine-line-width-image';
-    public const SYNTHETIC_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-image-figure-fill';
+    public const SYNTHETIC_FILL_IMAGE_FIGURE_CLASS = FillImageFigureCss::FIGURE_CLASS;
     /** A fill image whose author `position` is `!important`, which a plain editor in-flow rule cannot reset. */
     public const IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-important-position-fill-image';
     /**
@@ -137,6 +138,8 @@ final class SourceBlockAttributeProjector
     public const SYNTHETIC_EMBED_FIGURE_CLASS = 'blocks-engine-synthetic-embed-figure';
     /** A core/embed whose source frame covered its positioned containing block. */
     public const FILL_EMBED_FIGURE_CLASS = 'blocks-engine-fill-embed-figure';
+    /** A core/embed of a frame no oEmbed provider serves that has no height of its own in pixels: a rule or its container gives it one. */
+    public const SIZED_FRAME_EMBED_CLASS = 'blocks-engine-sized-frame-embed';
     /** A core/embed under inherited whitespace preservation its wrapper must not apply. */
     public const EMBED_NORMAL_WHITESPACE_CLASS = 'blocks-engine-embed-normal-whitespace';
     public const CSS_OWNED_INLINE_FLOW_CLASS = 'blocks-engine-css-owned-inline-flow';
