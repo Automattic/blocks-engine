@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\DeviceVariantLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
@@ -237,6 +238,12 @@ final class DeviceVariantGroups
         // Converting the wrapper drops the marker classes its author rules were
         // rewritten to select by.
         $dropped = array_diff(self::classes($wrapper['attributes']['class'] ?? ''), self::classes($className));
+        // The content reads custom properties its wrapper states inline. The
+        // wrapper is lowered without that content, so nothing there reads them,
+        // and a block has no attribute for them.
+        $properties = self::customProperties((string) ($wrapper['attributes']['style'] ?? ''));
+        if (null === $properties) return null;
+        if ('' !== $properties) $dropped[] = self::CUSTOM_PROPERTIES_CLASS_PREFIX . substr(hash('sha256', $properties), 0, 12);
         if (array() !== $dropped) {
             $attrs['className'] = trim($className . ' ' . implode(' ', $dropped));
             $added = htmlspecialchars(implode(' ', $dropped), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -248,8 +255,36 @@ final class DeviceVariantGroups
         return array(
             'opening' => substr($bound, 0, -strlen($closing . $end['token'])),
             'closing' => $closing . $end['token'],
-            'css' => $this->supportRules($assets, $className),
+            'css' => self::withCustomProperties($this->supportRules($assets, $className), $properties),
         );
+    }
+
+    private const CUSTOM_PROPERTIES_CLASS_PREFIX = 'blocks-engine-device-variant-properties-';
+
+    /** The custom properties of an inline style as declarations, or null when one cannot stand in a stylesheet. */
+    private static function customProperties(string $style): ?string
+    {
+        $declarations = '';
+        foreach (CssRuleAnalyzer::declarationList($style) as ['name' => $name, 'value' => $value]) {
+            if (!str_starts_with($name, '--')) continue;
+            if (1 !== preg_match('/^--[\w-]+$/D', $name) || 1 === preg_match('/[{}<;]/', $value)) return null;
+            $declarations .= $name . ':' . trim($value) . ';';
+        }
+        return $declarations;
+    }
+
+    /**
+     * @param array<string,string> $css
+     * @return array<string,string>
+     */
+    private static function withCustomProperties(array $css, string $properties): array
+    {
+        if ('' === $properties) return $css;
+        $class = '.' . self::CUSTOM_PROPERTIES_CLASS_PREFIX . substr(hash('sha256', $properties), 0, 12);
+        // The style attribute outranked every author rule but an important one, rules with ids too.
+        $outranks = str_repeat(':not(#be-i-0)', 4);
+        $css['after-author'] = (isset($css['after-author']) ? $css['after-author'] . "\n" : '') . $class . $outranks . '{' . rtrim($properties, ';') . '}';
+        return $css;
     }
 
     /**
@@ -320,7 +355,8 @@ final class DeviceVariantGroups
         $without->removeAttribute($attribute);
         foreach ($this->attributeSelectors[$key] as $selector) {
             if ('tabindex' === $attribute && self::focusExcludes($selector, $with)) continue;
-            $parsed = CssSelectorMatcher::parse($selector);
+            // Generated content is drawn by the element before it.
+            $parsed = CssSelectorMatcher::pseudoElementHost($selector)['parsed'] ?? CssSelectorMatcher::parse($selector);
             // Position and nested relations need the live tree: assume a match.
             if (!$parsed['supported'] || 1 === preg_match('/:[\w-]*(?:child|of-type)\b|\((?:[^()]*[\s>+~])[^()]*\[/i', $selector)) return true;
             foreach ($parsed['compounds'] as $compound) {
