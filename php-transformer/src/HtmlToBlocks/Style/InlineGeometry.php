@@ -722,6 +722,10 @@ final class InlineGeometry
             $rules[] = ':where(figure.' . $className . '){margin:0}';
             $rules[] = '.' . $className . '>video{display:block;width:100%;height:100%;object-fit:inherit;object-position:inherit}';
         }
+        if ('img' === strtolower($element->tagName) && ! $imageLeaf && isset($geometry['object-position'])) {
+            // The carrier is on the figure, which has no picture to place.
+            $rules[] = '.' . $className . '>img,.' . $className . '>a>img{object-position:inherit!important}';
+        }
         $position = CssValueInspector::comparable(
             (string) (($this->structuralPresentationDeclarations)($element)['position'] ?? '')
         );
