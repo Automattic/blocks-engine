@@ -22,6 +22,9 @@ final class RenderMetadataVocabulary
     /** Marks the comments area that stands for a captured comment composer; true in the default device's copy. The theme renders one area per post. */
     public const COMMENT_AREA = 'blocksEngineCommentArea';
 
+    /** Marks a template's fallback wrapper, not a composer placed by the capture. */
+    public const COMMENT_AREA_FALLBACK = 'blocksEngineCommentAreaFallback';
+
     /** The source composer box with an initially visible launch control. */
     public const COMMENT_LAUNCHER_CLASS = 'comment-composer-launcher';
 

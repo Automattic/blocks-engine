@@ -560,7 +560,8 @@ final class SitePlanRun
         unset($part);
         ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $themeProjection['theme'], 'assets' => $assets] = $this->withRepeatedBlockStyles($pages, $parts, $frameParts, $assets, $shellDeclarations, $themeProjection['theme'], (string) json_encode(array($shellFrames['frames'] ?? array(), $documentChrome, $shellDeclarations, $runtimeEntityRecords)));
         PostChrome::withoutCommentAreas($pages, $runtimeDeclarations, $runtimeEntityRecords, posts: false);
-        $composer = PostChrome::sharedCommentArea($pages);
+        $deviceOnlyCommentAreas = PostChrome::markDeviceOnlyCommentAreas($pages);
+        $composer = PostChrome::sharedCommentArea($pages, $deviceOnlyCommentAreas);
         // Detached template chrome still needs the source box's styles.
         $composerPart = null === $composer ? array() : array(array(
             'canonical_block_markup' => $composer['markup'],
