@@ -1540,6 +1540,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $interactionCandidates = $timer->measure('transform.conversion.source_relationships', function () use ($body): array {
                 $interactionCandidates = $this->interactionFallbackReporter->interactionCandidates($body);
                 $this->navigationToggleSuppressor->collectProjectedNavigationRelationships($body);
+                (new Support\ClosedDialogCopies($this->session, $this->styleResolver->conditionalStyle(), $this->runtimeIslands))->suppress($body);
                 $this->navigationToggleSuppressor->collectSupersededNavToggleSelectors($body);
                 $this->navigationToggleSuppressor->collectSpentMenuCloseControls($body, $this->runtimeIslands);
                 $this->navigationToggleSuppressor->collectSupersededCapturedSubmenuSelectors($body);

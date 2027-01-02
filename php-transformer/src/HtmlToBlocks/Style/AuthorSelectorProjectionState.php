@@ -103,6 +103,9 @@ final class AuthorSelectorProjectionState
      */
     private array $supersededControlPaths = array();
 
+    /** @var \WeakMap<DOMElement, true>|null Source elements the output leaves out because another element shows the same. */
+    private ?\WeakMap $omittedElements = null;
+
     /** @var array<string, string> */
     private array $semanticMarkers = array();
 
@@ -1157,6 +1160,26 @@ final class AuthorSelectorProjectionState
     public function isSupersededControlPath(string $path): bool
     {
         return isset($this->supersededControlPaths[$path]);
+    }
+
+    /** @param iterable<DOMElement> $elements */
+    public function omitElements(iterable $elements): void
+    {
+        $this->omittedElements ??= new \WeakMap();
+        foreach ( $elements as $element ) {
+            $this->omittedElements[$element] = true;
+        }
+    }
+
+    /**
+     * The elements of a selector's matches that reach the output.
+     *
+     * @param list<DOMElement> $elements
+     * @return list<DOMElement>
+     */
+    public function withoutOmittedElements(array $elements): array
+    {
+        return null === $this->omittedElements ? $elements : array_values(array_filter($elements, fn (DOMElement $element): bool => ! isset($this->omittedElements[$element])));
     }
 
     public function ensureControlMarker(string $path): string
