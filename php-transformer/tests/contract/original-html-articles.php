@@ -92,68 +92,26 @@ $home = $html('Home', '<h1>Hello</h1><a href="one.html">One</a>');
 $one = static fn(array $row): array => array('index.html' => $home, 'one.html' => $html('One', '<h1>One</h1>' . $text('a friend'), $data($row)));
 $found = $articles($one(array('@graph' => array(array('@type' => 'WebSite'), array('@type' => 'BlogPosting', 'datePublished' => '2026-03-04T23:30:00-05:00', 'author' => array('@type' => 'Person', 'name' => 'Sam Reed'), 'articleSection' => 'Walks', 'keywords' => 'river, birds')))));
 $check(array('date' => '2026-03-05T04:30:00Z', 'author' => 'Sam Reed', 'categories' => array('Walks'), 'tags' => array('river', 'birds')) === ($found['one.html'] ?? null), 'Structured data gives the date, author, category and tags: ' . json_encode($found));
-$check(array() === $articles($one(array('@type' => 'Event', 'startDate' => '2026-03-04'))), 'An event is none.');
+$check(array() === $articles($one(array('@type' => 'Event', 'startDate' => '2026-03-04'))) && array() === $articles($one(array('@type' => 'Article'))), 'An event is none, and neither is what only a mark for any page calls an article, with no date and in no list.');
 
-// What the author marks is an article without a date, however short, and its place in the list is known.
-$mark = '<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting"}</script>';
-$report = '<a href="/index.html">All reports</a><h1>%s</h1><article><p>We set out at nine in light rain and had the whole ridge to ourselves until well after the second cup of tea.</p></article>';
-$trips = static function (string $head, string $main = '', string $card = '') use ($html, $report): array {
-    $files = array('index.html' => '');
-    $list = '';
-    foreach (array('otters' => 'Otter Creek', 'bridge' => 'Old Bridge', 'kites' => 'Kite Hill') as $name => $title) {
-        $list .= '<a class="card" href="/trips/' . $name . '.html"><small>Easy</small><h3>' . $title . '</h3><p>Wet boots.</p>' . $card . '</a>';
-        $files['trips/' . $name . '.html'] = $html($title, sprintf($report, $title) . $main, $head);
-    }
+// What its author clearly marks is one, however short and without a date, and the host learns the order of the list.
+$trips = static function (string $head, string $more = '') use ($html): array {
+    $files = array('index.html' => $html('Home', '<h1>Hello</h1><a href="otters.html"><h3>Otters</h3></a><a href="bridge.html"><h3>Bridge</h3></a><a href="kites.html"><h3>Kites</h3></a>'));
+    foreach (array('otters', 'bridge', 'kites') as $name) $files[$name . '.html'] = $html($name, '<h1>' . $name . '</h1><article><p>Wet boots on <time datetime="2026-05-06">6 May</time>.</p></article>' . $more, $head);
 
-    return array('index.html' => $html('Home', '<h1>Hello</h1><section><div class="cards">' . $list . '</div></section>')) + $files;
+    return $files;
 };
-$rows = static fn(array $files, string $code): array => array_values(array_filter($compile($files)['diagnostics'], static fn(array $row): bool => $code === $row['code']));
-$all = array('trips/bridge.html', 'trips/kites.html', 'trips/otters.html');
-foreach (array('structured data' => $mark, 'og:type' => '<meta property="og:type" content="article">') as $what => $head) {
-    $files = $trips($head) + array('about.html' => $html('About', '<h1>About</h1>'));
-    $check($all === array_keys($articles($files)) && array(null) === array_unique(array_column($articles($files), 'date')), 'Short undated pages marked by ' . $what . ' are articles: ' . json_encode($articles($files)));
-    $dateless = $rows($files, 'original_html_articles_without_date');
-    $check(1 === count($dateless) && $all === $dateless[0]['source_paths'] && '' !== $dateless[0]['impact'], 'The report says that they have no date: ' . json_encode($dateless));
-    $check(array() === $rows($files, 'original_html_pages_listed_alike') && array() === $reasons($files), 'And nothing else about them.');
-}
-$check(array('one.html') === array_keys($articles($one(array('@type' => 'BlogPosting')))), 'Also when no list names it.');
-$every = $trips('<meta property="og:type" content="article">') + array('about.html' => $html('About', '<h1>About</h1>', '<meta property="og:type" content="article">'));
-$check(array() === $articles($every) && str_contains($reasons($every)['about.html'] ?? '', 'every page'), 'A mark that every page has tells none apart.');
-$several = $trips($mark, '<article><h2>A</h2>' . $text('a') . '</article><article><h2>B</h2>' . $text('b') . '</article>');
-$check(array() === $articles($several) && str_contains($reasons($several)['trips/otters.html'], 'several'), 'Several articles on a page are not one, also when it is marked.');
-$check(array() === $articles($trips($mark . '<script type="application/ld+json">{"@type":"Event"}</script>')), 'Neither is what is also marked as something else.');
-$asked = array();
-$compile($trips($mark), static function (array $found) use (&$asked): string {
-    $asked[$found['slug']] = array($found['order'], $found['near']);
+$order = array();
+$made = $compile($trips($data(array('@type' => 'BlogPosting'))), static function (array $found) use (&$order): string {
+    $order[$found['slug']] = $found['order'];
 
     return $found['slug'];
 });
-$check(array('bridge' => array(1, null), 'kites' => array(0, null), 'otters' => array(2, null)) === $asked, 'The host learns the order of the list: ' . json_encode($asked));
-$files = $trips($mark);
-$files['trips/otters.html'] = str_replace('"}<', '","datePublished":"2026-03-04"}<', $files['trips/otters.html']);
-$compile($files, static function (array $found) use (&$asked): string {
-    $asked[$found['slug']] = array($found['order'], $found['near']);
-
-    return $found['slug'];
-});
-$check(array('bridge' => array(1, '2026-03-03'), 'kites' => array(0, '2026-03-03'), 'otters' => array(2, null)) === $asked, 'One without a date follows the one above it: ' . json_encode($asked));
-
-// Without a mark pages made alike stay pages, and one line names their list. Trips, services, projects and people look the same.
-$files = $trips('');
-$files['all.html'] = $html('All', '<h1>All</h1><div>' . preg_replace('~^.*<div class="cards">(.*?)</div>.*$~s', '$1', $files['index.html']) . '</div>');
-$alike = $rows($files, 'original_html_pages_listed_alike');
-$check(array() === $articles($files), 'They stay pages.');
-$check(1 === count($alike) && array('trips/otters.html', 'trips/bridge.html', 'trips/kites.html') === $alike[0]['source_paths'] && array('index.html', 'all.html') === $alike[0]['listed_on'] && str_contains($alike[0]['advice'], 'BlogPosting') && '' !== $alike[0]['impact'], 'One line names the pages and where they are listed: ' . json_encode($alike));
-$files = $trips('');
-$files['trips/otters.html'] = $trips($mark)['trips/otters.html'];
-$alike = $rows($files, 'original_html_pages_listed_alike');
-$check(array('trips/otters.html') === array_keys($articles($files)) && array('trips/bridge.html', 'trips/kites.html') === ($alike[0]['source_paths'] ?? null), 'Where only one of a list is marked, the line names the others: ' . json_encode($alike));
-foreach (array('a price on the page' => $trips('', '<span>$45</span>'), 'a price on the card' => $trips('', '', '<b>$45</b>'), 'other structured data' => $trips('<script type="application/ld+json">{"@type":"Service"}</script>'), 'a form' => $trips('', '<form><input name="a"><input name="b"><input name="c"></form>')) as $what => $files) {
-    $check(array() === $rows($files, 'original_html_pages_listed_alike') && array() === $articles($files), 'Nothing is said where the structure shows something else: ' . $what . '.');
-}
-$different = $trips('');
-foreach (array('otters' => 'section', 'bridge' => 'blockquote', 'kites' => 'figure') as $name => $tag) $different['trips/' . $name . '.html'] = str_replace(array('<article>', '</article>'), array('<' . $tag . ' class="' . $name . '"><div class="in-' . $name . '">', '</div></' . $tag . '>'), $different['trips/' . $name . '.html']);
-$check(array() === $rows($different, 'original_html_pages_listed_alike'), 'Nor of pages that are each made in their own way.');
+$check(array(null, null, null) === array_column(array_filter(array_column($made['pages'], 'article')), 'date'), 'Three marked pages are articles, and a day in their text is not that of their publication.');
+$check(array('bridge' => 1, 'kites' => 0, 'otters' => 2) === $order, 'The host learns the order of the list: ' . json_encode($order));
+foreach (array('og:type' => '<meta property="og:type" content="article">', 'Article' => $data(array('@type' => 'Article'))) as $what => $head) $check(array() === $articles($trips($head)), 'A short page is none for having ' . $what . ', which tools write on every page.');
+$check(array() === $articles($trips($data(array('@type' => 'BlogPosting')), '<article><h2>A</h2>' . $text('a') . '</article><article><h2>B</h2>' . $text('b') . '</article>')), 'Several on one page are none, also when it is marked.');
+$check(1 === count($articles($one(array('@type' => 'BlogPosting', 'datePublished' => array('2026-03-04'))))), 'A date that is no text is left out.');
 
 $found = $articles(array('index.html' => $home, 'one.html' => $html('One', '<p><time itemprop="datePublished" datetime="2026-03-04">4 March</time> <time datetime="2026-06-09">9 June</time></p><h1>One</h1><div>It cost $45</div>' . $text('a friend'), '<meta property="og:type" content="article">')));
 $check('2026-03-04' === ($found['one.html']['date'] ?? null), 'The day of publication counts, not that of a change, and what says it is an article may name a price: ' . json_encode($found));
