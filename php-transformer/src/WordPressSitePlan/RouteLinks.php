@@ -257,7 +257,7 @@ final class RouteLinks
                 'code' => 'wordpress_site_plan_unresolved_navigation_link',
                 'severity' => 'warning',
                 'message' => mb_strcut(null === $absolute ? "Neutralized a link to {$url}, which names no artifact page and has no recorded source URL." : "Linked {$url} to the source site because it names no artifact page.", 0, 256, 'UTF-8'),
-                'source_path' => mb_strcut($origin, 0, 256, 'UTF-8'),
+                'source_path' => mb_strcut($origin, 0, ArtifactPath::MAX_PATH_BYTES, 'UTF-8'),
                 'value' => mb_strcut($url, 0, 256, 'UTF-8'),
                 'resolution' => null === $absolute ? 'neutralized' : 'source_url',
                 'resolved_url' => null === $absolute ? null : mb_strcut($absolute . $suffix, 0, 512, 'UTF-8'),

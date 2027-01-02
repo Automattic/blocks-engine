@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\SchemaProductEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanView;
 
@@ -61,7 +62,11 @@ foreach ($row['translations'] as $translation) {
     $assert(256 === strlen($translation['name']) && 4096 === strlen($translation['description']) && 2048 === strlen($translation['url']), 'Translation fields share canonical byte limits.');
     $assert(mb_check_encoding($translation['name'], 'UTF-8') && mb_check_encoding($translation['description'], 'UTF-8'), 'Bounds preserve UTF-8.');
 }
-$longPath = 'fr/' . str_repeat('x', 300) . '/index.html';
+$directory = str_repeat('x', 100) . '/';
+$longPath = 'fr/' . str_repeat($directory, 3) . 'index.html';
 $row = $read(array('products/tote/index.html' => $files['products/tote/index.html'], $longPath => $files['fr/products/tote/index.html']));
-$assert(256 === strlen($row['translations']['fr']['source_path']), 'Translated source paths share the canonical byte limit.');
+$assert($longPath === $row['translations']['fr']['source_path'], 'Translated source paths keep the full page path beyond 256 bytes.');
+$overLimit = 'fr/' . str_repeat($directory, intdiv(ArtifactPath::MAX_PATH_BYTES, strlen($directory)) + 1) . 'index.html';
+$row = $read(array('products/tote/index.html' => $files['products/tote/index.html'], $overLimit => $files['fr/products/tote/index.html']));
+$assert(substr($overLimit, 0, ArtifactPath::MAX_PATH_BYTES) === $row['translations']['fr']['source_path'], 'Translated source paths share the artifact path byte limit.');
 echo "product-translated-evidence: ok\n";

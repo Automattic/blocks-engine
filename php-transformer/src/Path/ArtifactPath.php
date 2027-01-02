@@ -5,6 +5,15 @@ namespace Automattic\BlocksEngine\PhpTransformer\Path;
 
 final class ArtifactPath
 {
+    /** Limit the whole normalized path, not an individual filename. */
+    public const MAX_PATH_BYTES = 4096;
+
+    /** A normalized relative path can be used verbatim as an identity. */
+    public static function isCanonicalRelativePath(mixed $path): bool
+    {
+        return is_string($path) && '' !== $path && $path === self::safeRelativePath($path);
+    }
+
     /** The directory component using only `/` as a separator, like PHP on POSIX. */
     public static function directory(string $path): string
     {
@@ -74,7 +83,7 @@ final class ArtifactPath
     public static function safeRelativePath(string $path): string
     {
         $path = self::cleanInput($path);
-        if ( '' === $path || 1 !== preg_match('//u', $path) || str_starts_with($path, '/') || (bool) preg_match('#^[A-Za-z]:/#', $path) ) {
+        if ( '' === $path || 1 !== preg_match('//u', $path) || str_contains($path, "\0") || str_starts_with($path, '/') || (bool) preg_match('#^[A-Za-z]:#', $path) ) {
             return '';
         }
 
@@ -89,7 +98,8 @@ final class ArtifactPath
             $parts[] = $part;
         }
 
-        return implode('/', $parts);
+        $relative = implode('/', $parts);
+        return strlen($relative) <= self::MAX_PATH_BYTES && trim($relative) === $relative && !preg_match('#^[A-Za-z]:#', $relative) ? $relative : '';
     }
 
     public static function resolveRelativePath(string $reference, string $sourcePath = '', bool $sanitizeSegments = false): string

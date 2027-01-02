@@ -1015,7 +1015,7 @@ final class ArtifactReports
      * @param array<string,array{source_path:string,reason_code:string,message:string}> $omittedPages
      * @return array<int,array<string,mixed>>
      */
-    public function omittedPageDiagnostics(array $omittedPages): array
+    public static function omittedPageDiagnostics(array $omittedPages): array
     {
         ksort($omittedPages, SORT_STRING);
         $diagnostics = array();

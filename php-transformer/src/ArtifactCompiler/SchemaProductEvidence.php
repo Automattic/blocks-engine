@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Path\SourceBasePath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
@@ -17,7 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\AlternateLanguageLi
 final class SchemaProductEvidence
 {
     private const TRANSLATION_LIMIT = 8;
-    private const TEXT_LIMITS = array('name' => 256, 'description' => 4096, 'source_path' => 256, 'url' => 2048);
+    private const TEXT_LIMITS = array('name' => 256, 'description' => 4096, 'source_path' => ArtifactPath::MAX_PATH_BYTES, 'url' => 2048);
 
     public static function productSlug(string $value): string
     {
