@@ -306,6 +306,16 @@ final class CssSyntaxScanner
     }
 
     /**
+     * Whether the value is plain text and whole groups from start to end. A
+     * value with an escape or an unquoted `url(` is not proven balanced here.
+     */
+    public static function isBalanced(string $value): bool
+    {
+        return strlen($value) === strcspn($value, "\\\"'/()[]")
+            || 1 === preg_match('~^(?:[^\\\\"\'/()[\]]++|/(?!\*)|' . self::WHOLE_GROUP . ')*+$~D', $value);
+    }
+
+    /**
      * Offset of the `)`, `]` or quote closing the group opened at $open, or
      * null when it never closes. Strings, comments, escapes and unquoted
      * `url()` bodies are consumed as tokens, so `[title="a)"]`, `.w-\(` and

@@ -217,6 +217,7 @@ final class CssSelectorMatcher
 
     private static function withinNestingLimit(string $selector): bool
     {
+        if ( substr_count($selector, '(') <= 24 && CssSyntaxScanner::isBalanced($selector) ) return true;
         $state = CssSyntaxScanner::state();
         for ( $offset = 0, $length = strlen($selector); $offset < $length; ) {
             $offset = CssSyntaxScanner::inertEnd($selector, $offset, $state);

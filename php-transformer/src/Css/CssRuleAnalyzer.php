@@ -377,6 +377,7 @@ final class CssRuleAnalyzer
 
     private static function isComplete(string $css): bool
     {
+        if ( CssSyntaxScanner::isBalanced($css) ) return true;
         $state = CssSyntaxScanner::state();
         for ( $offset = 0, $length = strlen($css); $offset < $length; ) {
             $offset = CssSyntaxScanner::inertEnd($css, $offset, $state);
