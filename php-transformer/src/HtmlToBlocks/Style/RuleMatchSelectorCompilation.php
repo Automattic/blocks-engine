@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -55,6 +56,8 @@ use DOMElement;
  * An element's classes therefore never depend on what else the route holds;
  * chrome repeated across routes lowers identically on each.
  *
+ * Navigation box-generation rules that need the source structure are left
+ * for the navigation projector rather than flattened to match classes.
  * Without a table the inputs are returned unchanged.
  */
 final class RuleMatchSelectorCompilation
@@ -305,7 +308,9 @@ final class RuleMatchSelectorCompilation
             $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
             if (null === $selectors) return null;
             $changed = false;
+            $declarations = SourceDeclarations::verbatim($body);
             foreach ($selectors as $position => $selector) {
+                if ($this->needsNavigationStructure($selector, $declarations, array() !== $ancestors)) continue;
                 $compiled = $this->compiledSelector($selector);
                 if (null === $compiled) continue;
                 $selectors[$position] = $compiled;
@@ -314,6 +319,41 @@ final class RuleMatchSelectorCompilation
             if (! $changed) return null;
             return implode(',', array_map('trim', $selectors)) . '{' . $body . '}';
         });
+    }
+
+    /**
+     * Navigation lowering needs the authored selector for box generation. A
+     * match class may ride the content anchor instead of the item, or be
+     * copied from the host to Core's generated list. Neither is necessarily
+     * the box the author hid. Keep both hide and show rules in the same
+     * projection (including their specificity and media/overlay conditions).
+     * Host layout likewise needs the source structure for container repairs.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function needsNavigationStructure(string $selector, array $declarations, bool $conditional): bool
+    {
+        if (!isset($declarations['display']) && !isset($declarations['visibility'])) return false;
+        $changesVisibility = $conditional || isset($declarations['visibility']) || 'none' === CssValueInspector::declared($declarations, 'display');
+        $entry = $this->index[self::canonical($selector)] ?? null;
+        if (null === $entry || null !== $entry['pseudo']) return false;
+        foreach ($entry['viewports'] as $ids) {
+            foreach ($ids as $id => $_) {
+                $element = $this->elements[$id] ?? null;
+                if (!$element instanceof DOMElement) continue;
+                $listBox = in_array(strtolower($element->tagName), array('ul', 'ol', 'li'), true);
+                for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+                    if (!$changesVisibility && !$listBox && $node !== $element) break;
+                    if (MenuVocabulary::isMenuLandmark($node) || MenuVocabulary::isDirectNavigationHost($node)
+                        || (in_array(strtolower($node->tagName), array('ul', 'ol'), true) && SourceDom::hasSourceNavigationSignal($node))) {
+                        // A landmark carrying only chrome has no link layout for
+                        // Core to project. Keep compiling its ordinary display rule.
+                        if ($changesVisibility || $listBox || 0 < $node->getElementsByTagName('a')->length) return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private function compiledSelector(string $selector): ?string
