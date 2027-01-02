@@ -94,8 +94,11 @@ final class PrevailingTextStyles
     {
         $runs = $families = $sizes = $links = array();
         foreach ($usageBySource as $usage) {
-            $rows = array_filter($usage['text'] ?? array(), static fn(array $row): bool => empty($row['conditional']) && ($row['weight'] ?? 0) > 0);
-            $body = array_filter($rows, static fn(array $row): bool => 'body' === ($row['role'] ?? null));
+            $rows = array_filter($usage['text'] ?? array(), static fn(array $row): bool => ($row['weight'] ?? 0) > 0);
+            // A text with a size or colour of its own on some widths (a footer
+            // stored once for all devices) is read at its resting size too.
+            $body = array_filter($rows, static fn(array $row): bool => 'body' === ($row['role'] ?? null) && !in_array('font-family', (array) ($row['conditional'] ?? array()), true));
+            $rows = array_filter($rows, static fn(array $row): bool => empty($row['conditional']));
             $mass = array_sum(array_column($body, 'weight'));
             // Every document has equal say.
             foreach ($body as $row) $runs[] = array('family' => DesignSystem::familyKey((string) $row['font_family']), 'size' => CssLength::format((float) $row['font_size_px']), 'share' => $row['weight'] / $mass) + $row;
