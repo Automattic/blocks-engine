@@ -199,6 +199,22 @@ final class RuntimeScriptEvidenceAnalyzer
         return $script;
     }
 
+    /** @return array{names:array<string,true>,tags:array<string,true>,dataset:array<string,true>} */
+    public function hookVocabulary(string $script): array
+    {
+        $script = substr($script, 0, self::MAX_SCRIPT_BYTES);
+        preg_match_all('/[\pL\pN_$-]+/u', $script, $words);
+        $names = array_fill_keys($words[0] ?? array(), true);
+        $script = $this->withSelectorHelpersInlined($script);
+        $selectors = $this->selectors($script);
+        preg_match_all('/\b(?:querySelector(?:All)?|closest|matches|getElementsByTagName)\s*\(\s*(["\'`])(.{1,240}?)\1/s', $script, $calls);
+        $tags = RuntimeSelectorVocabulary::selectorTagNames(array_merge($selectors, $calls[2] ?? array()));
+        preg_match_all('/\bdataset\s*(?:\.\s*([\w$]+)|\[\s*["\']([\w$-]+)["\'])/u', $script, $properties, PREG_SET_ORDER);
+        $dataset = array();
+        foreach ($properties as $property) $dataset[$property[2] ?? $property[1]] = true;
+        return compact('names', 'tags', 'dataset');
+    }
+
     /** @return array<int, string> */
     private function selectors(string $script): array
     {

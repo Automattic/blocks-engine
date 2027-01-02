@@ -378,6 +378,7 @@ final class SitePlanRun
     {
         $run = new self($data, $input, $strictMissingMedia, $timer);
         $sourcePages = $run->compiled['pages'];
+        $scriptHookEvidence = $run->compiled['script_hook_evidence'] ?? array();
         $namespace = $run->compiled['class_namespace'] ?? null;
         $plan = $run->assembled();
         // The finishing passes need the emitted plan and the source pages,
@@ -396,6 +397,7 @@ final class SitePlanRun
             $plan = ClassPublisher::publish($plan, $namespace);
             $timer?->progress('compose.site_plan.class_publisher', 1, 1);
         }
+        $plan = ScriptHooks::project($plan, $scriptHookEvidence);
         $plan = WordPressSitePlan::withTemplatePartBindingFindings($plan);
         $plan = WordPressSitePlan::withWholePageCandidateFindings($plan);
         // Recording findings names the plan and checks it.

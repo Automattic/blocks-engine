@@ -1387,6 +1387,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Site evidence names source boxes: find them before lowering edits the document.
         $sourceBody = $document->getElementsByTagName('body')->item(0);
         if ($sourceBody instanceof DOMElement) $this->wrapperCoalescer->keepSharedPageFrame(Support\SharedPageFrame::elements($sourceBody, ArrayField::array($options, 'shared_page_frame')));
+        $scriptHooks = $sourceBody instanceof DOMElement && is_string($options['script_hooks'] ?? null)
+            ? new Diagnostics\ScriptHookEvidence($sourceBody, $options['script_hooks'])
+            : null;
+        $hookAnchors = array();
         // Read capture node identity into the evidence and remove the carrier
         // before any stage reads or serializes the source document.
         $this->session->boxTreeWrapperEvidence()->bindSourceDocument($document, $html);
@@ -1639,6 +1643,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $resolvedCartLinks[] = $link;
                 $cartLinks = array_values(array_filter($cartLinks, static fn (array $candidate): bool => $candidate['selector'] !== $link['selector']));
             }
+            $scriptHooks?->collect($shellArtifact['_binding_blocks'], $this->session->transformationProvenanceState(), $hookAnchors);
             unset($shellArtifact['_binding_blocks'], $shellArtifact['_binding_source_selector']);
         }
         unset($shellArtifact);
@@ -1653,6 +1658,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // once; the collector observes each DOM identity only once.
         $buttonElements = $this->session->transformationProvenanceState()->sourceElementsOfBlockType($blocks, 'core/button');
         $keptWrappers = $this->session->wrapperRefusalLedger()->keptWrappers($blocks, $this->session->transformationProvenanceState());
+        $scriptHooks?->collect($blocks, $this->session->transformationProvenanceState(), $hookAnchors);
         $sourceProvenance = $this->session->transformationProvenanceState()->resolveBlockPaths($blocks);
         $responsiveCounterpartContracts = (new ResponsiveCorrespondence())->declare($blocks, $sourceProvenance);
         $this->session->authorSelectorProjectionState()->confirmRichTextCarriers($serializedBlocks);
@@ -1782,7 +1788,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             coreHtmlFallbackEvidence: CoreHtmlFallbackEvidence::fromBlocks($blocks, $fallbacks, $sourceProvenance),
             validationOutcome: $validationOutcome,
             documentRootMarkers: $documentRootMarkers,
-            designUsage: $designUsage
+            designUsage: $designUsage,
+            scriptHookEvidence: null === $scriptHooks ? array() : array(
+                'rows' => $scriptHooks->rows($this->session->runtimeSelectorState()->supersededSelectors()),
+                'anchors' => $classIdentity->rewrite($hookAnchors, $classReplacements),
+            )
         );
 
         return $timer->result($resultComposer->result(array(

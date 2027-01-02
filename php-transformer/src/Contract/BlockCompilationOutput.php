@@ -34,6 +34,7 @@ final class BlockCompilationOutput
      * @param array<string, mixed> $coreHtmlFallbackEvidence
      * @param array<int, string> $documentRootMarkers
      * @param array<string, mixed> $designUsage Rendered design values, see DesignUsageCollector.
+     * @param array<string, mixed> $scriptHookEvidence
      */
     public function __construct(
         public readonly array $sourceProvenance = array(),
@@ -52,7 +53,8 @@ final class BlockCompilationOutput
         public readonly array $coreHtmlFallbackEvidence = array(),
         public readonly HtmlValidationOutcome $validationOutcome = new HtmlValidationOutcome(),
         public readonly array $documentRootMarkers = array(),
-        public readonly array $designUsage = array()
+        public readonly array $designUsage = array(),
+        public readonly array $scriptHookEvidence = array()
     ) {
         $ownershipPaths = self::editabilityOwnershipPaths($sourceProvenance);
         $this->runtimeBlockPaths = $ownershipPaths['runtime'];
