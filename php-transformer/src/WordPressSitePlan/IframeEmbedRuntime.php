@@ -100,12 +100,19 @@ $blocks_engine_frame_html = static function ( string $url, $frame, string $class
     }
     return $html . '></iframe>';
 };
+// The editor shows the frame in a document of its own, which has no height.
+// A frame sized by a rule or its container fills that document instead.
+$blocks_engine_frame_preview = static function ( string $url, array $frame ) use ( $blocks_engine_frame_html ): string {
+    $height = trim( (string) ( $frame['height'] ?? '' ) );
+    $fill = '' === $height || str_ends_with( $height, '%' );
+    return ( $fill ? '<style>html,body,body>div{height:100%}iframe{display:block;box-sizing:border-box;width:100%;height:100%;border:0}</style>' : '' ) . $blocks_engine_frame_html( $url, $frame, '' );
+};
 $frames = __FRAMES__;__OTHER_FRAMES____EMBEDDED_SETUP__
-add_action( 'init', static function () use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames__EMBEDDED_CAPTURE__ ): void {
+add_action( 'init', static function () use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_preview, $frames__EMBEDDED_CAPTURE__ ): void {
     // The editor preview of an imported frame URL is the recorded source frame.
-    wp_embed_register_handler( 'blocks-engine-iframe', __PATTERN__, static function ( array $matches, array $attr, string $url ) use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames__EMBEDDED_CAPTURE__ ) {
+    wp_embed_register_handler( 'blocks-engine-iframe', __PATTERN__, static function ( array $matches, array $attr, string $url ) use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_preview, $frames__EMBEDDED_CAPTURE__ ) {
 __PREVIEW_URL__        if ( ! $blocks_engine_safe_frame_url( $url ) || ! isset( $frames[ $url ] ) ) return false;
-        return $blocks_engine_frame_html( $url, $frames[ $url ], '' );
+        return $blocks_engine_frame_preview( $url, $frames[ $url ] );
     } );
 } );
 add_filter( 'render_block_core/embed', static function ( string $content, array $block ) use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames__OTHER_CAPTURE____EMBEDDED_CAPTURE__ ): string {
@@ -125,7 +132,7 @@ PHP, array(
             '__PICK_FRAME__' => array() === $others ? '' : "    foreach ( \$other_frames[ \$url ] ?? array() as \$recorded ) if ( \$recorded == \$marker ) \$frames[ \$url ] = \$recorded;\n",
             '__EMBEDDED_SETUP__' => $embeddedSetup,
             '__EMBEDDED_CAPTURE__' => array() === $embedded ? '' : ', $blocks_engine_embedded_urls',
-            '__PREVIEW_URL__' => array() === $embedded ? '' : '        if ( isset( $blocks_engine_embedded_urls[$url] ) ) return $blocks_engine_frame_html( $blocks_engine_embedded_urls[$url], $frames[$url], \'\' );' . "\n",
+            '__PREVIEW_URL__' => array() === $embedded ? '' : '        if ( isset( $blocks_engine_embedded_urls[$url] ) ) return $blocks_engine_frame_preview( $blocks_engine_embedded_urls[$url], $frames[$url] );' . "\n",
             '__RENDER_EMBEDDED__' => '' === $renderEmbedded ? '' : str_replace('__SANDBOX_PERMISSIONS__', var_export(EmbeddedDocument::SANDBOX_PERMISSIONS, true), $renderEmbedded) . "\n",
         ));
     }
