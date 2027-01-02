@@ -13,6 +13,7 @@ empty-group-source-height
 inline-control-box
 navigation-source-panel-list-display
 navigation-capture-breakpoint
+captured-navigation-artwork
 portable-gallery-controls
 editor-layer-parity
 device-image-editor-selection
