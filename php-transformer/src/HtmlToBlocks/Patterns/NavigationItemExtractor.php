@@ -843,7 +843,16 @@ final class NavigationItemExtractor
             if ( array() !== $children ) {
                 // A button has no destination of its own, so the submenu has no url
                 // and core opens it on activation.
-                $attrs = $this->navigationItemAttributes($element, $buttonMenu['button'], $buttonMenu['cluster'], array( 'label' => $buttonMenu['label'], 'kind' => 'custom' ), $presentationAttributes, $navigationContext);
+                $button = $buttonMenu['button'];
+                $attrs = $this->navigationItemAttributes($element, $button, $buttonMenu['cluster'], array( 'label' => $buttonMenu['label'], 'kind' => 'custom' ), $presentationAttributes, $navigationContext);
+                if ($button->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)) {
+                    $icon = $navigationContext?->submenuButtonArtwork($button) ?? '';
+                    if ('' !== $icon) {
+                        $attrs['metadata']['blocksEngineNavigationAnchor']['submenuIcon'] = $icon;
+                        $marker = $navigationContext->submenuIconGeometryMarker($element, $button, $buttonMenu['cluster']);
+                        if ('' !== $marker) $attrs['className'] = trim(($attrs['className'] ?? '') . ' ' . $marker);
+                    }
+                }
                 return $createBlock('core/navigation-submenu', $attrs, $children, $element);
             }
         }

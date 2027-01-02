@@ -9,7 +9,7 @@ final class GeneratedBlockRegistry
     /** @var array<int, array<string, mixed>> */
     private array $definitions = array();
 
-    /** @var array<string, true> */
+    /** @var array<string, int> */
     private array $registered = array();
 
     public function __construct(private readonly string $namespace)
@@ -32,13 +32,14 @@ final class GeneratedBlockRegistry
     }
 
     /** @param array<string, mixed> $definition */
-    public function register(string $identity, array $definition): void
+    public function register(string $identity, array $definition, bool $replace = false): void
     {
         if ($this->has($identity)) {
+            if ($replace) $this->definitions[$this->registered[$identity]] = $definition;
             return;
         }
 
-        $this->registered[$identity] = true;
+        $this->registered[$identity] = count($this->definitions);
         $this->definitions[] = $definition;
     }
 

@@ -156,6 +156,21 @@ foreach ( $consentCases as $case => [$declarations, $expected] ) {
     $assert($expected === $labelGaps($consent), $case . ' carries only block-axis spacing onto the presentation graph label', json_encode($labelGaps($consent)));
 }
 
+$directHtml = '<form method="post"><label for="name">Name</label><input id="name" name="name"><label for="email">Email</label><input id="email" name="email"><button>Send</button></form>';
+foreach ( array(
+    'grid gap' => array('display:grid;gap:8px 40px', '', '8px', null),
+    'grid row-gap' => array('display:grid;gap:40px;row-gap:9px', '', '9px', null),
+    'responsive grid gap' => array('display:grid;gap:8px', '@media (min-width:768px){form{row-gap:14px}}', '8px', 'calc(14px + 2px)'),
+    'flex column' => array('display:flex;flex-direction:column;gap:10px', '', '10px', null),
+) as $case => [$declarations, $media, $gap, $wide] ) {
+    $result = $transformer->transform($directHtml, array('static_css' => "form{{$declarations}}label{margin-bottom:2px}input{margin-top:3px;margin-bottom:10px}{$media}"))->toArray();
+    $graph = $result['fallbacks'][0]['presentation_graph'];
+    $patches = array_column(array_column(array_filter($graph['variants'], static fn (array $variant): bool => 'label' === $variant['role']), 'style_patch'), 'margin_block_end');
+    $assert(array_fill(0, 2, "calc({$gap} + 2px)") === $labelGaps($result) && ($wide === null ? array() : array($wide, $wide)) === $patches
+        && $gap === explode(' ', $formGap($layoutNodes($result)))[0]
+        && '3px' === ($graph['controls'][0]['control']['styles']['margin_top'] ?? null) && '10px' === ($graph['controls'][0]['control']['styles']['margin_bottom'] ?? null), $case . ' preserves intra-field and inter-field spacing', json_encode(array($labelGaps($result), $patches)));
+}
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "Form field label-control gap tests: {$failures} failed, {$passes} passed\n");
     exit(1);

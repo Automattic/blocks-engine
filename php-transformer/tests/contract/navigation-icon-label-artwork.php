@@ -78,7 +78,7 @@ function wp_kses(string $html, array $allowed): string { return $html; }
 function safecss_filter_attr(string $css): string { return $css; }
 function esc_attr(string $value): string { return htmlspecialchars($value, ENT_QUOTES); }
 
-eval(NavigationAnchorRuntime::source());
+eval(NavigationAnchorRuntime::source(hasSubmenuArtwork: true));
 $render = static function (array $block): string {
     $content = '<li class="wp-block-navigation-item ' . $block['attrs']['className'] . '"><a class="wp-block-navigation-item__content" href="' . $block['attrs']['url'] . '"><span class="wp-block-navigation-item__label">' . $block['attrs']['label'] . '</span></a></li>';
     foreach ($GLOBALS['filters']['render_block_core/navigation-link'] as $filter) $content = $filter($content, $block);
@@ -89,5 +89,15 @@ $assert(1 === preg_match('/<svg aria-hidden="true" focusable="false" class="fa-p
 $assert(!str_contains($rendered, 'font-size:0'), 'The icon + label item keeps its label visible: ' . $rendered);
 $rendered = $render($blocks['https://linkedin.com/x']);
 $assert(1 === preg_match('/<svg aria-hidden="true" focusable="false" class="fa-linkedin[^>]*>.*<\/svg><span class="wp-block-navigation-item__label" style="font-size:0;line-height:0">Linkedin<\/span>/s', $rendered), 'The icon-only item still hides its label behind the icon: ' . $rendered);
+
+$authored = '<svg width="16" height="23" viewBox="0 0 16 23"><path d="M2 8L8 14L14 8"/></svg>';
+$coreIcon = '<svg width="12" height="12"></svg>';
+$parent = '<li class="wp-block-navigation-item"><button class="wp-block-navigation-submenu__toggle">Parent</button><span class="wp-block-navigation__submenu-icon">' . $coreIcon . '</span>';
+$children = '<ul><li><span class="wp-block-navigation__submenu-icon">' . $coreIcon . '</span></li></ul></li>';
+$markup = $parent . $children;
+foreach ($GLOBALS['filters']['render_block_core/navigation-submenu'] as $filter) {
+    $markup = $filter($markup, array('blockName' => 'core/navigation-submenu', 'attrs' => array('metadata' => array('blocksEngineNavigationAnchor' => array('submenuIcon' => $authored)))));
+}
+$assert(str_contains($markup, str_replace($coreIcon, $authored, $parent) . $children), 'A URL-less submenu renders one authored chevron with its intrinsic dimensions and leaves nested chevrons alone: ' . $markup);
 
 echo "Navigation icon + label artwork contract passed\n";
