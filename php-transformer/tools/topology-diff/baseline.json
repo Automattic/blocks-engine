@@ -456,15 +456,15 @@
             "added div [blocks-engine-control]": 12,
             "added figure [blocks-engine-synthetic-image-figure]": 1,
             "added img": 2,
-            "added p [blocks-engine-inline-layout-carrier]": 6,
-            "added p [blocks-engine-synthetic-paragraph]": 30,
+            "added p [blocks-engine-inline-layout-carrier]": 10,
+            "added p [blocks-engine-synthetic-paragraph]": 26,
             "removed svg": 2,
             "removed ul": 2,
             "removed-wrapper div": 5,
             "retagged a>div [blocks-engine-stretched-link]": 4,
             "retagged nav>div [blocks-engine-zero-core-group-padding]": 1,
             "retagged span>div [blocks-engine-semantic]": 4,
-            "retagged span>mark": 14,
+            "retagged span>mark": 10,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 17
         },
         "3-artist-music": {
