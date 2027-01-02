@@ -228,7 +228,8 @@ final class AuthorStylesheetProjector
             $projected,
             $emittedDocument,
             fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context, $importantStateIndex),
-            $context->onlyMatchedRules
+            $context->onlyMatchedRules,
+            $context->selectedDocumentVisibility
         );
         $projected = ButtonLabelColorGuard::stylesheet($projected, $emittedDocument);
         $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles, $context->selectorProjections->releasedIds());
