@@ -1,0 +1,82 @@
+<?php
+declare(strict_types=1);
+
+require __DIR__ . '/support/Runner.php';
+
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
+
+$cases = array(
+    'filter list and table' => array(
+        '<table><tr><th>Product</th></tr><tr><td data-row="1">Pencil</td></tr></table><ul data-filter><li><button type="button" data-key="all">All</button></li></ul>',
+        'node.dataset.row; node.dataset.key; document.querySelector("[data-filter] li");',
+        4, array('data-row' => '1', 'data-key' => 'all', 'type' => 'button', 'data-filter' => ''), array(),
+    ),
+    'slideshow and empty status' => array(
+        '<div data-slides><img src="cover.png" alt="Cover"><button data-next>Next</button><div data-status aria-live="polite"></div></div>',
+        'document.querySelector("[data-slides] [data-next], [data-status]");',
+        2, array('data-slides' => '', 'data-next' => ''), array('inert_live_region_scaffolding'),
+    ),
+    'card button and folded frame' => array(
+        '<article data-card><p>Read the card.</p><div data-frame><button data-buy>Buy now</button></div></article>',
+        'document.querySelector("[data-card] [data-frame] [data-buy]");',
+        3, array('data-card' => '', 'data-frame' => '', 'data-buy' => ''), array(),
+    ),
+    'inline stepper' => array(
+        '<p>Step <a class="stepper" href="/next/">Forward</a> to continue.</p>',
+        'document.querySelector(".stepper");',
+        1, array(), array(),
+    ),
+    'header part and replaced menu button' => array(
+        '<header data-head><nav id="menu"><a href="/">Home</a><a href="/about/">About</a></nav><button id="menu-toggle" aria-controls="menu" aria-expanded="false">Menu</button></header><main><p>Welcome</p></main>',
+        'document.querySelector("[data-head] #menu-toggle, #menu");',
+        2, array('data-head' => ''), array('superseded_navigation_toggle'),
+    ),
+);
+$artifacts = static function (array $plan): array {
+    $units = array();
+    foreach (array('pages', 'templates', 'template_parts', 'synced_patterns', 'menus') as $group) {
+        foreach ($plan[$group] ?? array() as $document) $units[] = $document['canonical_block_markup'] ?? $document['block_markup'] ?? '';
+    }
+    return $units;
+};
+$stripHooks = static function (string $markup): string {
+    foreach (array_reverse((new BlockMarkupIndex($markup))->tokens()) as $token) {
+        if ($token['closing'] || !str_contains($token['attributes'], 'be-hook-')) continue;
+        $attrs = json_decode($token['attributes'], true, 512, JSON_THROW_ON_ERROR);
+        $attrs['className'] = trim(preg_replace('/\s*\bbe-hook-[0-9a-f]{16}(?:-x)*\b/', '', $attrs['className']) ?? '');
+        if ('' === $attrs['className']) unset($attrs['className']);
+        $comment = '<!-- wp:' . $token['name'] . ($attrs ? ' ' . BlockAttributes::encode($attrs) : '') . ($token['self_closing'] ? ' /-->' : ' -->');
+        $markup = substr_replace($markup, $comment, $token['offset'], strlen($token['token']));
+    }
+    $markup = preg_replace('/\s*\bbe-hook-[0-9a-f]{16}(?:-x)*\b/', '', $markup) ?? $markup;
+    return str_replace(' class=""', '', $markup);
+};
+
+foreach ($cases as $label => [$html, $script, $count, $attributes, $reasons]) {
+    $input = array('files' => array('index.html' => $html));
+    $base = $compiler->compile($input)->toArray();
+    $result = $compiler->compile($input, array('script_hooks' => $script . ' /* EVIDENCE_ONLY_SENTINEL */'))->toArray();
+    $plan = $result['source_reports']['wordpress_site_plan'] ?? array();
+    $report = $plan['script_hooks']['index.html'] ?? array();
+    $hooks = $report['hooks'] ?? array();
+    $assert('blocks-engine/script-hooks/v1' === ($report['schema'] ?? null) && $count === count($hooks), "$label: placed hook count", json_encode($report));
+    $assert($reasons === array_column($report['unplaced'] ?? array(), 'reason'), "$label: unplaced elements give reasons", json_encode($report));
+    $emitted = $artifacts($plan);
+    $markup = implode("\n", $emitted);
+    $classes = array();
+    foreach (HtmlTagScanner::scan($markup, '*') as $tag) {
+        array_push($classes, ...preg_split('/\s+/', HtmlTagScanner::attribute($tag['tag'], 'class')));
+    }
+    $actual = array();
+    foreach ($hooks as $class => $record) {
+        $occurrences = count(array_keys($classes, $class, true));
+        if (0 === $occurrences) $occurrences = substr_count($markup, ' ' . $class . '"'); // Dynamic navigation host.
+        $assert(1 === $occurrences, "$label: each class has one carrier", $class);
+        $actual += $record['attributes'];
+    }
+    $assert($attributes === array_replace($attributes, $actual) && !array_diff_assoc($attributes, $actual), "$label: source attributes survive", json_encode($actual));
+    $assert($artifacts($base['source_reports']['wordpress_site_plan']) === array_map($stripHooks, $emitted), "$label: unhooked block bytes are unchanged");
+    $assert(!str_contains(json_encode($result), 'EVIDENCE_ONLY_SENTINEL'), "$label: script text was not emitted");
+}

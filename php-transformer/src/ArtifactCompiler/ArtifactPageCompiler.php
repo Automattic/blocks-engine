@@ -173,7 +173,7 @@ final class ArtifactPageCompiler
             'layout_geometry_proof' => $result['layout_geometry_proof'],
             'document_root_markers' => $result['document_root_markers'],
             'design_usage' => $result['design_usage'],
-        );
+        ) + array_intersect_key($result, array('script_hook_evidence' => true));
     }
 
     public function compileHtmlDocumentBlocks(string $html, string $sourcePath, array $files, string $sourceScope, string $generatedBlockNamespace = '', bool $extractGlobalShell = false, array $runtimeDeclarations = array(), int $globalShellContextDepth = 0): array
@@ -245,9 +245,16 @@ final class ArtifactPageCompiler
             ($this->beforeDocumentTransform)($sourcePath, $sourceScope);
         }
         $boxTrees = $this->sharedBoxTrees ??= new BoxTreeIndex($files, $this->sidecarReader);
+        $scriptHooks = null;
+        if ('artifact-shared-shell' !== $sourceScope) foreach ($files as $file) {
+            if ($sourcePath !== ($file['path'] ?? null)) continue;
+            $scriptHooks = $file['script_hooks'] ?? null;
+            break;
+        }
         $result = (new HtmlTransformer(analysisCache: $analysisCache))->transform($this->safeHtmlDocumentHtml($html, $sourcePath, $files), array(
             'source'                    => $sourcePath,
             'source_scope'              => $sourceScope,
+            'script_hooks'              => $scriptHooks,
             'native_document_context'   => true,
             'site_selector_pruner'      => preg_match('/<html\b/i', $html) ? $this->stylesheets->siteSelectorPruner($files) : null,
             'source_has_purchase_affordance' => $this->sourceHasPurchaseAffordance($files),
@@ -330,7 +337,7 @@ final class ArtifactPageCompiler
             'shell_artifacts' => $blockCompilationOutput->shellArtifacts,
             'document_root_markers' => $blockCompilationOutput->documentRootMarkers,
             'design_usage' => $blockCompilationOutput->designUsage + (array() === $intrinsicImages ? array() : array('intrinsic_images' => $intrinsicImages)),
-        );
+        ) + (array() === $blockCompilationOutput->scriptHookEvidence ? array() : array('script_hook_evidence' => $blockCompilationOutput->scriptHookEvidence));
     }
 
     private function layoutGeometryProofForSource(array $files, string $sourcePath): array

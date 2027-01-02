@@ -2167,6 +2167,12 @@
         "count": 1
       }
     },
+    "src/WordPressSitePlan/ScriptHooks.php": {
+      "InvalidArgumentException('Script hooks could not preserve an existing runtime binding.')": {
+        "class": "integrity",
+        "count": 1
+      }
+    },
     "src/WordPressSitePlan/SitePlanRun.php": {
       "InvalidArgumentException('WordPress site plan requires a versioned editability policy.')": {
         "class": "integrity",
