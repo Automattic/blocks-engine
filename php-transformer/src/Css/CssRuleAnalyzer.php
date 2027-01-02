@@ -280,7 +280,7 @@ final class CssRuleAnalyzer
             $name = trim(substr($declaration, 0, $colon));
             $name = str_starts_with($name, '--') ? $name : strtolower($name);
             $value = trim(substr($declaration, $colon + 1));
-            if ( self::isInternetExplorerHack($name, $value) ) {
+            if ( str_contains($value, '\\') && self::isInternetExplorerHack($name, $value) ) {
                 continue;
             }
             $declarations[] = array( 'name' => $name, 'value' => $value );
@@ -297,8 +297,7 @@ final class CssRuleAnalyzer
      */
     private static function isInternetExplorerHack(string $name, string $value): bool
     {
-        return str_contains($value, '\\')
-            && 1 === preg_match('~\\\\[09]/?\s*(?:!\s*important\s*)?$~i', $value)
+        return 1 === preg_match('~\\\\[09]/?\s*(?:!\s*important\s*)?$~i', $value)
             && 1 !== preg_match('/^(?:--|font(?:-family)?$|(?:-\w+-)?(?:animation|transition)|counter-|grid|list-style|will-change$|container|page$)|-name$/', $name)
             && ! str_contains(strtolower($value), 'var(');
     }
