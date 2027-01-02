@@ -22,7 +22,7 @@
     { "path": "blocks.0", "name": "core/group", "attrs": { "className": "tracklist blocks-engine-css-owned-layout blocks-engine-css-owned-flow", "tagName": "ul" } },
     { "path": "blocks.0.innerBlocks.0", "name": "core/group", "attrs": { "tagName": "li" } },
     { "path": "blocks.0.innerBlocks.0.innerBlocks.0", "name": "core/paragraph", "attrs": { "className": "track-num blocks-engine-synthetic-paragraph", "content": "01" } },
-    { "path": "blocks.0.innerBlocks.0.innerBlocks.1", "name": "core/paragraph", "attrs": { "className": "track-title blocks-engine-synthetic-paragraph", "content": "Kindling" } },
+    { "path": "blocks.0.innerBlocks.0.innerBlocks.1", "name": "core/paragraph", "attrs": { "className": "track-title blocks-engine-synthetic-paragraph blocks-engine-semantic-1cdec85112ee-0 blocks-engine-role-semantic", "content": "Kindling" } },
     { "path": "blocks.0.innerBlocks.0.innerBlocks.2", "name": "core/paragraph", "attrs": { "className": "track-dur blocks-engine-synthetic-paragraph", "content": "3:42" } }
   ],
   "expected_fallbacks": [],
@@ -32,7 +32,7 @@
     { "path": "serialized_blocks", "assert": "contains", "value": "tagName\":\"li\"" },
     { "path": "serialized_blocks", "assert": "contains", "value": "blocks-engine-css-owned-layout" },
     { "path": "serialized_blocks", "assert": "contains", "value": "blocks-engine-source-li-" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "<p class=\"track-title blocks-engine-synthetic-paragraph\">Kindling</p>" },
+    { "path": "serialized_blocks", "assert": "contains", "value": "<p class=\"track-title blocks-engine-synthetic-paragraph blocks-engine-semantic-1cdec85112ee-0 blocks-engine-role-semantic\">Kindling</p>" },
     { "path": "assets.1.content", "assert": "contains", "value": ":where(.blocks-engine-source-li-" },
     { "path": "assets.1.content", "assert": "contains", "value": "align-items:baseline" },
     { "path": "assets.1.content", "assert": "contains", "value": "gap:1.25rem" },
