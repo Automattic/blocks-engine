@@ -312,6 +312,10 @@ final class SourceStyleResolutionState
             return $this->matchedRules[$key]['rules'];
         }
         return $this->remembered($element, $collection, function (DOMElement $element) use ($collection): array {
+            // This collection is the two others, in their order.
+            if ( 'static-conditional' === $collection ) {
+                return array_merge($this->matchingRules($element, 'static'), $this->matchingRules($element, 'conditional'));
+            }
             $rules = array();
             $reading = null;
             foreach ( $this->candidateRules($element, $collection) as $rule ) {
@@ -319,7 +323,7 @@ final class SourceStyleResolutionState
                 $sheetDevices = $rule['capture_devices'] ?? $rule['rule']['capture_devices'] ?? array();
                 // A panel's content keeps living under the visitor's state: a
                 // value read from the captured one would be frozen into it.
-                if ( $this->matches($element, $selector)
+                if ( $this->selectorMatchCache->matches($element, $selector, $rule['parsed_selector'])['matches']
                     && ( array() === $sheetDevices || array() !== array_intersect($reading ??= $this->deviceCopies()->devicesReading($element), $sheetDevices) )
                     && ! ( SourceDisclosureState::readsOpen($selector) && SourceDisclosureState::isPanelContent($element) ) ) {
                     $rules[] = $rule;
