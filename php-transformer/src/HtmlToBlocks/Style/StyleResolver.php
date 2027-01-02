@@ -662,13 +662,8 @@ final class StyleResolver implements ElementPresentationResolver
         $paintsSpaces = new \SplObjectStorage();
         $collapsesSpaces = new \SplObjectStorage();
         foreach ($sources as $index => $source) {
-            $collapse = '';
-            for ($ancestor = $source; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
-                $declarations = $this->authorViewport->reference($ancestor, array('white-space', 'white-space-collapse'));
-                $collapse = CssValueInspector::comparable($declarations['white-space-collapse'] ?? $declarations['white-space'] ?? '');
-                if (!in_array($collapse, array('', 'inherit', 'unset'), true)) break;
-            }
-            if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) {
+            $collapse = $this->whiteSpaceCollapse($source);
+            if (!in_array($collapse, self::COLLAPSING_WHITE_SPACE, true)) {
                 if (!in_array($collapse, array('pre-line', 'preserve-breaks'), true)) {
                     self::keepPaintedSpaceRuns($targets[$index], $clone, 'pre-wrap' === $collapse);
                     $paintsSpaces[$targets[$index]] = true;
@@ -689,10 +684,34 @@ final class StyleResolver implements ElementPresentationResolver
             }
         }
         $this->dropLineEdgeSpaces($element, $clone, array_combine(array_map('spl_object_id', $targets), $sources), $collapsesSpaces);
+        if (0 < $element->getElementsByTagName('br')->length) {
+            (new LastLineBreak(
+                $this,
+                $this->authorViewport,
+                fn (DOMElement $source): bool => in_array($this->whiteSpaceCollapse($source), self::COLLAPSING_WHITE_SPACE, true),
+                $this->breaksLineEverywhere(...)
+            ))->dropFrom($element, $clone);
+        }
         if ($paintsSpaces->count() > 0) {
             self::keepPaintedBoundarySpaces($clone, $paintsSpaces);
             self::keepPaintedBlankLine($clone, $paintsSpaces);
         }
+    }
+
+    /** `white-space` values, and no value at all, under which spaces and line endings collapse. */
+    private const COLLAPSING_WHITE_SPACE = array('', 'normal', 'nowrap', 'collapse', 'initial');
+
+    /** The `white-space` value an element's own text has, '' when no author rule sets one. */
+    private function whiteSpaceCollapse(DOMElement $element): string
+    {
+        $collapse = '';
+        for ($ancestor = $element; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+            $declarations = $this->authorViewport->reference($ancestor, array('white-space', 'white-space-collapse'));
+            $collapse = CssValueInspector::comparable($declarations['white-space-collapse'] ?? $declarations['white-space'] ?? '');
+            if (!in_array($collapse, array('', 'inherit', 'unset'), true)) break;
+        }
+
+        return $collapse;
     }
 
     /**
