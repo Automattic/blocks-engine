@@ -30,14 +30,15 @@ final class ScriptHookEvidence
     /** @var SplObjectStorage<DOMElement, true> */
     private SplObjectStorage $addressed;
 
-    public function __construct(DOMElement $body, string $script, string $css = '')
+    public function __construct(DOMElement $body, string $script, string $css = '', private readonly bool $preserveDialogContent = false)
     {
         $this->elements = new SplObjectStorage();
         $this->owners = new SplObjectStorage();
         $this->inlineParents = new SplObjectStorage();
         $analyzer = new RuntimeScriptEvidenceAnalyzer();
         ['names' => $names, 'tags' => $tags, 'dataset' => $dataset] = $analyzer->hookVocabulary($script);
-        $elements = array_merge(array($body), SourceDom::descendantElements($body));
+        $root = $body->ownerDocument?->documentElement ?? $body;
+        $elements = array_merge(array($root), SourceDom::descendantElements($root));
         $this->addressed = self::addressedElements($elements, $analyzer->hookLookups($script));
         $styleAttributes = self::styleAttributes($css);
         $scoped = new SplObjectStorage();
@@ -67,6 +68,7 @@ final class ScriptHookEvidence
             if ($inside || $target) $scoped->attach($element);
             $scriptTarget = $target || ($inside && isset($tags[$tag]));
             if (!$scriptTarget && array() === $selected) continue;
+            if (count($this->rows) >= self::MAX_ELEMENTS && !$this->addressed->contains($element)) continue;
             if (!$scriptTarget) $attributes = array_intersect_key($attributes, $selected);
             $text = self::text($element->textContent);
             $container = RichTextInlineTags::isAllowed($tag) && $parent instanceof DOMElement ? self::textContainer($parent) : null;
@@ -95,7 +97,6 @@ final class ScriptHookEvidence
                 if ('no_retained_element' === $reason && self::isStandaloneField($element)) $row['reason'] = 'unsupported_field';
             }
             $this->rows[] = $row;
-            if (count($this->rows) >= self::MAX_ELEMENTS) break;
         }
     }
 
@@ -112,62 +113,53 @@ final class ScriptHookEvidence
         return $names;
     }
 
-    /** @param list<DOMElement> $elements @param list<array{string,string}> $lookups @return SplObjectStorage<DOMElement,true> */
+    /** @param list<DOMElement> $elements @param list<array{string,string,string}> $lookups @return SplObjectStorage<DOMElement,true> */
     private static function addressedElements(array $elements, array $lookups): SplObjectStorage
     {
         $addressed = new SplObjectStorage();
-        $seen = array();
-        foreach ($lookups as [$selector, $root]) {
+        $matches = array();
+        $collect = static function (string $selector) use ($elements, &$matches): SplObjectStorage {
+            if (isset($matches[$selector])) return $matches[$selector];
+            $found = new SplObjectStorage();
+            $parsed = array();
             foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array() as $arm) {
-                if (isset($seen[$root][$arm])) continue;
-                $seen[$root][$arm] = true;
-                $parsed = CssSelectorMatcher::parse($arm);
-                if (!$parsed['supported']) continue;
-                $subject = $parsed['compounds'][count($parsed['compounds']) - 1];
-                $named = self::namesSubject($subject);
-                $scope = '' === $root ? null : CssSelectorMatcher::parse($root);
-                $dialogScoped = in_array('dialog', array_column(array_slice($parsed['compounds'], 0, -1), 'type'), true);
-                // A live region can name a specific empty format as its value,
-                // e.g. `.total strong`. A generic ancestor is not enough.
-                $scopedFormat = 'strong' === $subject['type'] && count($parsed['compounds']) > 1
-                    && self::namesSubject($parsed['compounds'][count($parsed['compounds']) - 2])
-                    && in_array(end($parsed['combinators']), array(' ', '>'), true);
-                $parentSelector = $parsed;
-                if ($scopedFormat) {
-                    array_pop($parentSelector['compounds']);
-                    array_pop($parentSelector['combinators']);
+                $rule = CssSelectorMatcher::parse($arm);
+                if (!$rule['supported'] || null !== $rule['pseudo_state_suffix_span']) return $matches[$selector] = $found;
+                $parsed[] = $rule;
+            }
+            foreach ($parsed as $rule) {
+                foreach (CssSelectorMatcher::filterMatching($elements, $rule) as $element) $found[$element] = true;
+            }
+            return $matches[$selector] = $found;
+        };
+        foreach ($lookups as [$selector, $root, $method]) {
+            $found = $collect($selector);
+            if ('' === $root) {
+                $addressed->addAll($found);
+                continue;
+            }
+            $scope = $collect($root);
+            if ('matches' === $method) {
+                foreach ($scope as $element) if ($found->contains($element)) $addressed[$element] = true;
+            } elseif ('closest' === $method) {
+                foreach ($scope as $element) {
+                    for ($ancestor = $element; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+                        if (!$found->contains($ancestor)) continue;
+                        $addressed[$ancestor] = true;
+                        break;
+                    }
                 }
-                if (!$named && null === $scope && !$dialogScoped && !$scopedFormat) continue;
-                foreach (CssSelectorMatcher::filterMatching($elements, $parsed) as $element) {
-                    if (null !== $scope) {
-                        for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
-                            if (CssSelectorMatcher::matches($ancestor, $scope)['matches']) break;
-                        }
-                        if (!$ancestor instanceof DOMElement) continue;
+            } else {
+                foreach ($found as $element) {
+                    for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+                        if (!$scope->contains($ancestor)) continue;
+                        $addressed[$element] = true;
+                        break;
                     }
-                    if (!$named) {
-                        $dialog = SourceDom::ancestorElement($element, 'dialog');
-                        $inDialog = null !== $dialog && (null === $scope || CssSelectorMatcher::matches($dialog, $scope)['matches']);
-                        $parent = $element->parentNode;
-                        $liveValue = $scopedFormat && $parent instanceof DOMElement && self::isLiveRegion($parent)
-                            && CssSelectorMatcher::matches($parent, $parentSelector)['matches'];
-                        if (!$inDialog && !$liveValue) continue;
-                    }
-                    $addressed[$element] = true;
                 }
             }
         }
         return $addressed;
-    }
-
-    /** @param array<string,mixed> $compound */
-    private static function namesSubject(array $compound): bool
-    {
-        if ($compound['ids'] || $compound['classes']) return true;
-        foreach ($compound['attributes'] as $attribute) {
-            if (str_starts_with($attribute['name'], 'data-')) return true;
-        }
-        return false;
     }
 
     public static function isLiveRegion(DOMElement $element): bool
@@ -190,7 +182,8 @@ final class ScriptHookEvidence
     public function retains(DOMElement $element): bool
     {
         if (!$this->addressed->contains($element) || !$this->elements->contains($element)) return false;
-        return 'template' !== $this->rows[$this->elements[$element]]['reason'];
+        return 'template' !== $this->rows[$this->elements[$element]]['reason']
+            && (!$this->preserveDialogContent || null === SourceDom::ancestorElement($element, 'dialog'));
     }
 
     private static function textContainer(DOMElement $parent): ?DOMElement

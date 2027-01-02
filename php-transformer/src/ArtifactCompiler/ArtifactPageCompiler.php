@@ -68,6 +68,9 @@ final class ArtifactPageCompiler
     /** @var list<string> {@see self::sharedPageFrame()} of the artifact being compiled. */
     public array $sharedPageFrame = array();
 
+    /** Site-wide HTML inventory when a staged worker sees only one page. */
+    public ?bool $hasMultipleHtmlDocuments = null;
+
     /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} of the artifact being compiled. */
     public array $destinationBlockSupports = array();
 
@@ -114,6 +117,7 @@ final class ArtifactPageCompiler
     public function resetForArtifact(): void
     {
         $this->resetSourceEvidence();
+        $this->hasMultipleHtmlDocuments = null;
         $this->htmlTransformerAnalysisCache = $this->cacheHtmlAnalysis ? new HtmlTransformerAnalysisCache() : null;
     }
 
@@ -224,8 +228,10 @@ final class ArtifactPageCompiler
             $scriptHooks = is_string($file['script_hooks'] ?? null) ? $file['script_hooks'] : null;
             break;
         }
-        $runtimeDomSelectors = $this->runtimeSelectors->runtimeDomSelectors($html, $sourcePath, $files, $scriptHooks);
-        $runtimeProjectionSelectors = $this->runtimeSelectors->runtimeProjectionSelectors($html, $sourcePath, $files, $scriptHooks);
+        // Hook evidence describes styles and surviving carriers, not an
+        // authored runtime that can claim a region from a native converter.
+        $runtimeDomSelectors = $this->runtimeSelectors->runtimeDomSelectors($html, $sourcePath, $files);
+        $runtimeProjectionSelectors = $this->runtimeSelectors->runtimeProjectionSelectors($html, $sourcePath, $files);
         $runtimeProjectionScriptAssets = $this->assets->runtimeProjectionScriptAssetsForSource($html, $sourcePath, $files);
         foreach ($themePreferenceOwnership as $ownership) {
             $ownerPath = $ownership['runtime_script_path'] ?? null;
@@ -255,6 +261,9 @@ final class ArtifactPageCompiler
             'source'                    => $sourcePath,
             'source_scope'              => $sourceScope,
             'script_hooks'              => $scriptHooks,
+            // Route-shared dialogs must stay identical until shell extraction.
+            ...((null !== $scriptHooks && ($this->hasMultipleHtmlDocuments ?? count(array_filter($files, ArtifactFileIndex::isMaterializedHtmlDocument(...))) > 1))
+                ? array('script_hook_preserve_dialog_content' => true) : array()),
             'native_document_context'   => true,
             'site_selector_pruner'      => preg_match('/<html\b/i', $html) ? $this->stylesheets->siteSelectorPruner($files) : null,
             'source_has_purchase_affordance' => $this->sourceHasPurchaseAffordance($files),
@@ -277,7 +286,7 @@ final class ArtifactPageCompiler
             'runtime_dom_selectors'     => $runtimeDomSelectors,
             'runtime_behavioral_selectors' => $runtimeDomSelectors,
             'runtime_projection_selectors' => $runtimeProjectionSelectors,
-            'runtime_motion_names'      => $this->runtimeSelectors->runtimeMotionNames($html, $sourcePath, $files, $scriptHooks),
+            'runtime_motion_names'      => $this->runtimeSelectors->runtimeMotionNames($html, $sourcePath, $files),
             'runtime_custom_properties' => $this->runtimeSelectors->runtimeCustomProperties($html, $sourcePath, $files),
             'runtime_projection_script_assets' => $runtimeProjectionScriptAssets,
             'theme_preference_ownership' => $themePreferenceOwnership,
