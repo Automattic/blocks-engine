@@ -32,6 +32,7 @@ $compile = static function (string $css, string $header, string $footer = '', ar
     return array(
         'navigations' => array_map(static fn (string $json): array => (array) json_decode($json, true), $matches[1]),
         'css' => implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') || str_ends_with((string) ($asset['path'] ?? ''), '.css') ? (string) ($asset['content'] ?? '') : '', $result['assets'] ?? array())),
+        'frontendCss' => implode("\n", array_column(array_filter($result['assets'] ?? array(), static fn (array $asset): bool => str_ends_with($asset['path'] ?? '', '.css') && 'editor-static-state' !== ($asset['source'] ?? '')), 'content')),
         'markup' => (string) ($result['serialized_blocks'] ?? ''),
         'source' => $html,
     );
@@ -63,9 +64,9 @@ $panel = static function (string $css, string $list = LIST_MARKUP) use ($compile
  * @return list<string>
  */
 $listRules = static function (array $compiled): array {
-    preg_match('/(?:^|\s)(blocks-engine-navigation-source-flow-[a-f0-9]{12})(?:\s|$)/', (string) ($compiled['navigations'][0]['className'] ?? ''), $marker);
+    preg_match('/(?:^|\s)(blocks-engine-navigation-(?:source-flow|grid-list)-[a-f0-9]{12})(?:\s|$)/', (string) ($compiled['navigations'][0]['className'] ?? ''), $marker);
     if (array() === $marker) return array();
-    preg_match_all('/(?:(@media[^{}]*)\{\s*)?([^{}]*\.' . $marker[1] . '[^{}]*)\{\s*display:\s*([a-z]+)\s*!important/', $compiled['css'], $matches, PREG_SET_ORDER);
+    preg_match_all('/(?:(@media[^{}]*)\{\s*)?([^{}]*\.' . $marker[1] . '[^{}]*>\s*\.wp-block-navigation__container)\s*\{\s*display:\s*([a-z]+)\s*!important/', $compiled['css'], $matches, PREG_SET_ORDER);
 
     return array_values(array_unique(array_map(static fn (array $match): string => str_replace(' ', '', $match[1]) . '|' . $match[3], $matches)));
 };
@@ -82,14 +83,16 @@ $cases = array(
     'spaced row on desktop' => array('.links li{border-bottom:1px solid}@media(min-width:992px){.links{display:flex;justify-content:flex-end;gap:20px}}', array('|block', '@media(min-width:992px)|flex')),
     'column on tablets' => array('@media(min-width:600px){.links{display:flex;flex-direction:column;align-items:flex-end}}@media(min-width:992px){.links{flex-direction:row;justify-content:center;align-items:center}}', array('|block', '@media(min-width:600px)|flex')),
     'stronger base display' => array('.menu .links{display:block}@media(min-width:992px){.links{display:flex}}', array('|block')),
+    'grid loses to a stronger row' => array('.menu .links{display:flex}@media(min-width:992px){.links{display:grid}}', array()),
     'flex list' => array('.links{display:flex}', array()),
-    'grid list' => array('.links{display:grid}', array()),
+    'grid list' => array('.links{display:grid;grid-template-columns:repeat(2,1fr);gap:7px 11px}.links>li:first-child{grid-column:2;order:1}', array('|grid')),
+    'row to grid to row' => array('.links{display:flex;gap:5px;justify-content:space-between}@media(min-width:600px) and (max-width:991px){.links{display:grid;grid-template-columns:repeat(2,1fr);column-gap:19px}.links>li:first-child{grid-column:2;order:1}}', array('|flex', '@media(min-width:600px)and(max-width:991px)|grid')),
     'inline-block list' => array('.links{display:inline-block}', array()),
 );
 $fixtures = array();
 foreach ($cases as $case => [$css, $expected]) {
     $compiled = $panel($css);
-    // Without a block width the import keeps the layout it already had.
+    // Keep the core CSS in the fixture so the browser exercises the cascade.
     if (isset($argv[1]) && array() !== $expected) {
         // The layout CSS WordPress generates from the block's layout attribute.
         $layout = $compiled['navigations'][0]['layout'] ?? array();
@@ -105,7 +108,7 @@ foreach ($cases as $case => [$css, $expected]) {
     $assert(1 === count($compiled['navigations']) && 'never' === ($compiled['navigations'][0]['overlayMenu'] ?? null), $case . ': the menu keeps its source panel', $compiled['markup']);
     $actual = $listRules($compiled);
     $assert($expected === $actual, $case . ': the generated list follows the source display', json_encode($actual, JSON_UNESCAPED_SLASHES) . ' ' . json_encode($compiled['navigations']));
-    $assert(array() !== $expected || ! str_contains($compiled['css'] . $compiled['markup'], 'navigation-source-flow'), $case . ': no block rule reaches the list');
+    $assert(array() !== $expected || ! preg_match('/navigation-(?:source-flow|grid-list)-/', $compiled['css'] . $compiled['markup']), $case . ': no layout repair reaches the list');
 }
 
 // The rule carries more classes than the engine's `display:contents!important` list rule.
@@ -123,6 +126,21 @@ $overlay = $compile(
 );
 $assert('mobile' === ($overlay['navigations'][0]['overlayMenu'] ?? null) && ! str_contains($overlay['css'] . $overlay['markup'], 'navigation-source-flow'), 'a menu using core\'s overlay is unchanged', $overlay['markup']);
 
-if (isset($argv[1])) file_put_contents($argv[1], json_encode($fixtures, JSON_THROW_ON_ERROR));
+// A native mobile overlay adds another container chain; the list owns the
+// layout in the open menu, and the same declarations reach the editor list.
+$mobileCss = 'body{margin:0}.links{display:flex;gap:5px;list-style:none;padding:0;margin:0}.links a{display:block;padding:4px}'
+    . '.toggle{display:none}@media(max-width:740px){.toggle{display:block}#menu{display:none}#menu.open{display:block}'
+    . '.links{display:grid;grid-template-columns:1fr 1fr;gap:13px;justify-content:space-between}.links>li:first-child{grid-column:2;order:1}.links>li:nth-child(2){width:80%}}';
+$mobile = $compile($mobileCss, '<button class="toggle" type="button" aria-controls="menu" aria-expanded="false">Menu</button><nav id="menu" aria-label="Main">' . LIST_MARKUP . '</nav>');
+$assert('mobile' === ($mobile['navigations'][0]['overlayMenu'] ?? null), 'the mobile grid uses the native responsive chain');
+$assert(array('|flex', '@media(max-width:740px)|grid') === $listRules($mobile), 'the mobile grid keeps the source media condition');
+if (isset($argv[1])) {
+    $native = StaticStyleParityRunner::candidateHtmlFromSerializedBlocks($mobile['markup']);
+    file_put_contents($argv[1], json_encode(array('panels' => $fixtures, 'mobile' => array(
+        'source' => $mobile['source'], 'native' => $native,
+        'coreCss' => file_get_contents(dirname(__DIR__) . '/fixtures/core-navigation-style.css'),
+        'frontendCss' => $mobile['frontendCss'], 'editorCss' => $mobile['css'],
+    )), JSON_THROW_ON_ERROR));
+}
 if ($failures > 0) exit(1);
 echo "navigation-source-panel-list-display: ok\n";

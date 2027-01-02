@@ -1,10 +1,21 @@
 // Each menu kept in its source panel puts its links where the source does.
-// Generate with: php tests/contract/navigation-source-panel-list-display.php /tmp/list-display.json
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const cases = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'navigation-list-display-'));
+let fixtures;
+try {
+    const fixture = path.join(directory, 'cases.json');
+    execFileSync('php', [fileURLToPath(new URL('../contract/navigation-source-panel-list-display.php', import.meta.url)), fixture], { stdio: 'inherit' });
+    fixtures = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+} finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+}
+const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 const failures = [];
 try {
     const page = await browser.newPage();
@@ -21,7 +32,7 @@ try {
             });
         });
     };
-    for (const [name, { source, native, css }] of Object.entries(cases)) {
+    for (const [name, { source, native, css }] of Object.entries(fixtures.panels)) {
         for (const width of [390, 700, 991, 992, 1440]) {
             await page.setViewportSize({ width, height: 900 });
             const expected = await boxes(source);
@@ -31,6 +42,43 @@ try {
                 assert.deepEqual(actual, expected);
             } catch {
                 failures.push(`${name} at ${width}px: source ${JSON.stringify(expected)}, import ${JSON.stringify(actual)}`);
+            }
+        }
+    }
+    const { source, native, coreCss, frontendCss, editorCss } = fixtures.mobile;
+    const layout = async (html, selector) => {
+        await page.setContent(html);
+        return page.locator(selector).evaluate(list => {
+            const style = getComputedStyle(list);
+            const origin = list.getBoundingClientRect();
+            const boxes = [...list.querySelectorAll('a')].map(link => {
+                const box = link.getBoundingClientRect();
+                return [box.x - origin.x, box.y - origin.y, box.width, box.height].map(Math.round);
+            });
+            return [style.display, style.columnGap, style.justifyContent, boxes];
+        });
+    };
+    for (const width of [390, 740, 741, 1100]) {
+        await page.setViewportSize({ width, height: 900 });
+        const expected = await layout(source.replace('id="menu"', 'id="menu" class="open"'), '#menu ul');
+        for (const editor of [false, true]) {
+            const rendered = native.replaceAll('class="wp-block-navigation-item ', 'class="wp-block-navigation-item wp-block-navigation-link ');
+            const markup = editor
+                ? `<div class="editor-styles-wrapper">${rendered.replace(/class="wp-block-navigation__container [^"]*"/, 'class="wp-block-navigation__container"')}</div>`
+                : rendered.replace(/(<ul class="wp-block-navigation__container[^>]*>.*?<\/ul>)/s, (_, list) =>
+                    `<div class="wp-block-navigation__responsive-container${width <= 740 ? ' is-menu-open' : ''}"><div class="wp-block-navigation__responsive-close"><div class="wp-block-navigation__responsive-dialog"><div class="wp-block-navigation__responsive-container-content">${list}</div></div></div></div>`);
+            const html = `<!doctype html><style>${coreCss}\n${editor ? editorCss : frontendCss}</style>${markup}`;
+            const actual = await layout(html, '.wp-block-navigation__container');
+            const label = `${width}px ${editor ? 'editor' : 'published'}`;
+            assert.deepEqual(actual, expected, label);
+            const transports = page.locator('nav.wp-block-navigation, .wp-block-navigation__responsive-container, .wp-block-navigation__responsive-close, .wp-block-navigation__responsive-dialog, .wp-block-navigation__responsive-container-content');
+            assert.deepEqual(await transports.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).display)), Array(editor ? 1 : 5).fill('contents'), label);
+            if (!editor && width <= 740) {
+                const panel = page.locator('.wp-block-navigation__responsive-container');
+                assert.equal(await panel.evaluate(node => {
+                    node.classList.remove('is-menu-open');
+                    return getComputedStyle(node).display;
+                }), 'none', `${width}px closed overlay`);
             }
         }
     }
