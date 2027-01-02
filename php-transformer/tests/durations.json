@@ -448,6 +448,7 @@
     "tests/contract/preset-human-names.php": 0.13,
     "tests/contract/preset-slug-kebab-case-stability.php": 0.1,
     "tests/contract/preset-source-name-kinds.php": 0.13,
+    "tests/contract/prevailing-text-with-device-sizes.php": 0.4,
     "tests/contract/print-media-rules-keep-screen-content.php": 0.2,
     "tests/contract/producer-neutral-source.php": 0.13,
     "tests/contract/product-declaration-images.php": 0.1,
