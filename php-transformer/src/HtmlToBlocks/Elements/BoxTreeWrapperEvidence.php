@@ -188,7 +188,7 @@ final class BoxTreeWrapperEvidence
             }
             $id = BoxTree::pageNodeId($value);
             if ('' === $id) continue;
-            if ('button' === strtolower($element->tagName) && $element->hasAttribute('aria-controls')) $this->observedButtons->attach($element);
+            if ('button' === strtolower($element->tagName) && $element->hasAttribute('aria-controls')) $this->observedButtons->offsetSet($element);
             $counts[$id] = ($counts[$id] ?? 0) + 1;
             $ids[] = array($element, $id);
         }
