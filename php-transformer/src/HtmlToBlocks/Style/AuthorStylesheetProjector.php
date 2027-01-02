@@ -153,6 +153,8 @@ final class AuthorStylesheetProjector
                 $css = $this->withProviderFieldWrapperHeight($prelude, $css, $context);
                 $css = $this->layoutDisplayRules($css, $layoutSubjects);
                 $css .= $this->runtimeCommentControlRule($prelude, $body, $context);
+                $carouselControls = $this->selectors->capturedCarouselControlPrelude($prelude, $context);
+                if ('' !== $carouselControls) $css .= $carouselControls . '{' . $body . '}';
                 $css .= $deviceClassButtonBox->rules($prelude, $body);
                 $css .= $deviceClassLayout->rules($prelude, $body);
                 $bridge = $this->projectedLayerBridge($prelude, $css, $ancestors, $context);

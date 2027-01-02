@@ -141,4 +141,12 @@ $coexistReport['pages'][0]['components'][0]['states'][1]['evidence']['status'] =
 $coexistFiles['interaction-states.json'] = json_encode($coexistReport);
 $partial = (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => $coexistFiles))->toArray();
 $assert(array() === array_filter($partial['source_reports']['native_runtime_replacements'] ?? array(), static fn(array $proof): bool => 'data-blocks-engine-capture-disclosure-runtime' === $proof['attribute']), 'an incomplete gallery prevents an all-native disclosure retirement claim');
+$portable = require __DIR__ . '/../fixtures/portable-gallery-controls.php';
+foreach (array('files' => false, 'capture' => true) as $input => $native) {
+    $result = (new ArtifactCompiler())->compile($portable[$input])->toArray();
+    $markup = $result['serialized_blocks'];
+    $assert($native === str_contains($markup, 'blocks-engine-authored-carousel--slideshow'), "$input: only the capture supplies gallery evidence");
+    $assert($native === str_contains($markup, 'data-carousel-frame-sized="true"'), "$input: a captured frame with an auto-height track owns the stage height");
+    $assert(!$native || (bool) preg_match('/<button[^>]*aria-pressed="true"[^>]*data-slide="0"/', $markup), "$input: the active source dot keeps its selector attributes");
+}
 echo "Captured gallery producer/consumer contract passed\n";
