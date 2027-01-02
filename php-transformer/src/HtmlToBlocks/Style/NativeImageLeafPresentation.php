@@ -86,10 +86,20 @@ final class NativeImageLeafPresentation
     }
 
     /**
+     * The same for a `<picture>` of the source, which has a box of its own: a
+     * rule for its image can have moved to the figure, and the image reads the
+     * crop from there. These properties draw nothing on the picture itself.
+     */
+    public static function authoredPictureRelayCss(): string
+    {
+        return ':where(.blocks-engine-image picture){object-fit:inherit;object-position:inherit;border-radius:inherit}';
+    }
+
+    /**
      * Whether the theme puts a boxless `<picture>` around an image that had
      * none in the source ({@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeviceImageSources}).
      * The image was lowered as a plain one: its figure holds its look. Around an
-     * authored picture the image keeps its own, so its page needs none of these rules.
+     * authored picture the image keeps its own box.
      */
     public static function addsPicture(string $serializedBlocks): bool
     {
