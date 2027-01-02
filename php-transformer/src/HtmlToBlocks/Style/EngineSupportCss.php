@@ -472,6 +472,14 @@ final class EngineSupportCss
                 . $fill . '>.wp-block-embed__wrapper{height:100%}'
                 . $fill . '>.wp-block-embed__wrapper iframe{display:block;width:100%;height:100%}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SIZED_FRAME_EMBED_CLASS) ) {
+            // The theme prints the source's bare frame, which its rules or its
+            // container size. In the editor the figure takes those rules, and
+            // core's preview frame inside it would stay at 300 by 150 pixels.
+            $sized = SourceBlockAttributeProjector::SIZED_FRAME_EMBED_CLASS;
+            $parts[] = ':where(.editor-styles-wrapper figure.' . $sized . '){width:100%;height:100%}'
+                . '.editor-styles-wrapper figure.' . $sized . '>.wp-block-embed__wrapper,.editor-styles-wrapper figure.' . $sized . '>.wp-block-embed__wrapper>iframe{display:block;width:100%;height:100%;border:0}';
+        }
         if ( str_contains($serializedBlocks, '<video') ) {
             $parts[] = 'video{max-width:100%}';
         }

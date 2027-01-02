@@ -14,4 +14,17 @@ final class EmbedFrameMetadata
 {
     /** core/embed `metadata` key holding the source frame's bounded attributes. */
     public const KEY = 'blocksEngineIframe';
+
+    /**
+     * Whether the frame has no height in pixels of its own: a percentage of
+     * its container, or none because a stylesheet rule states it.
+     *
+     * @param array<string, mixed> $frame
+     */
+    public static function isSizedElsewhere(array $frame): bool
+    {
+        $height = trim((string) ($frame['height'] ?? ''));
+
+        return '' === $height || str_ends_with($height, '%');
+    }
 }
