@@ -116,7 +116,16 @@ final class OriginalHtmlSite
         $reader = new DesignLooks();
         foreach ($pages as $file => $html) {
             try {
-                $reader->add($file, $html, self::stylesheets($html, $file, $files, $addresses));
+                $skipped = $reader->add($file, $html, self::stylesheets($html, $file, $files, $addresses));
+                if ($skipped > 0) {
+                    $diagnostics[] = array(
+                        'code' => 'original_html_style_omitted',
+                        'severity' => 'info',
+                        'source_path' => $file,
+                        'count' => $skipped,
+                        'message' => 'Some elements were left out of the style analysis for added content.',
+                    );
+                }
             } catch (\Throwable $error) {
                 $limited = $error instanceof \LengthException;
                 $diagnostics[] = array(

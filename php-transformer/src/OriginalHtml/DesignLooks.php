@@ -53,24 +53,25 @@ final class DesignLooks
     private array $seen = array();
     private int $remaining = CssAnalysisLimits::MAX_SCANNED_SELECTORS * 512;
 
-    /** Take in a page, the home page first. @param string $css Its stylesheets, in the page's order. */
-    public function add(string $file, string $html, string $css): void
+    /** Return the number of elements skipped on this page. @param string $css Its stylesheets, in the page's order. */
+    public function add(string $file, string $html, string $css): int
     {
         if (strlen($css) > CssAnalysisLimits::MAX_STYLESHEET_BYTES) throw new \LengthException();
         if (!preg_match('//u', $css)) throw new \UnexpectedValueException();
         $sheet = hash('xxh128', $css);
         $page = $sheet . hash('xxh128', $html);
-        if (isset($this->seen[$page])) return;
+        if (isset($this->seen[$page])) return 0;
         $this->seen[$page] = true;
         $document = HtmlSerialization::parseDocument($html);
         $body = $document->getElementsByTagName('body')->item(0);
-        if (null === $body || '' === trim($css)) return;
+        if (null === $body || '' === trim($css)) return 0;
         $this->sheets[$sheet] ??= $this->rules($css);
         $this->remaining -= count($this->sheets[$sheet]) * ($document->getElementsByTagName('*')->length);
-        if ($this->remaining < 0) throw new \LengthException();
+        if ($this->remaining < 0) throw new \LengthException('Site style analysis budget exceeded.');
         $this->cascade = $this->known = array();
         $this->variables = $this->properties($body, $sheet);
 
+        $skipped = 0;
         foreach ($body->getElementsByTagName('*') as $element) {
             try {
                 $tag = strtolower($element->tagName);
@@ -88,9 +89,11 @@ final class DesignLooks
                 }
             } catch (\DomainException) {
                 // An uncertain declaration must not expose a weaker style.
-                continue;
+                ++$skipped;
             }
         }
+
+        return $skipped;
     }
 
     /** @return array<string,list<Row>> The rules of each look the design has, by `width`, `title`, `heading`, `button` and `field`. */

@@ -2638,6 +2638,33 @@
         "count": 1
       }
     },
+    "src/OriginalHtml/DesignLooks.php": {
+      "DomainException()": {
+        "class": "representability",
+        "count": 3,
+        "unit": "item",
+        "finding": "original_html_style_omitted",
+        "test": "tests/contract/original-html-site.php"
+      },
+      "LengthException()": {
+        "class": "representability",
+        "count": 2,
+        "unit": "page",
+        "finding": "original_html_style_limit",
+        "test": "tests/contract/original-html-site.php"
+      },
+      "LengthException('Site style analysis budget exceeded.')": {
+        "class": "operational",
+        "count": 1
+      },
+      "UnexpectedValueException()": {
+        "class": "representability",
+        "count": 2,
+        "unit": "page",
+        "finding": "original_html_style_unreadable",
+        "test": "tests/contract/original-html-site.php"
+      }
+    },
     "src/OriginalHtml/OriginalHtmlSite.php": {
       "InvalidArgumentException(sprintf('Page %s has no content.',$path))": {
         "class": "integrity",

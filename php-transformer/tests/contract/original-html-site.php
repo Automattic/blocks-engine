@@ -231,11 +231,18 @@ foreach (array('index.html' => 'Georgia', 'other.html' => 'Arial') as $file => $
 $check(!isset((new OriginalHtmlSite())->compile($two, array('asset_base' => '/a/'))['looks']['title']), 'Each document has its own root properties.');
 $check(isset($sample('main{width:min(1200px,100% - 3rem);margin:auto}')['width']), 'An explicit gutter and upper limit travel together.');
 $check(!isset($sample('main{width:min(1200px,100%);margin:auto}')['width']), 'No side space leaves the host width in place.');
-$readStyles = static fn(string $css, string $body): array => (new OriginalHtmlSite())->compile(array(
+$compileStyles = static fn(string $css, string $body): array => (new OriginalHtmlSite())->compile(array(
     'index.html' => '<html><head><link rel="stylesheet" href="style.css"></head><body><main>' . $body . '</main></body></html>',
     'style.css' => $css,
-), array('asset_base' => '/a/'))['looks'];
-$check(array() === $readStyles("h1{font-family:'A\xff'}", '<h1>Title</h1>'), 'A stylesheet in another encoding leaves the page importable.');
+), array('asset_base' => '/a/'));
+$readStyles = static fn(string $css, string $body): array => $compileStyles($css, $body)['looks'];
+$unreadable = $compileStyles("h1{font-family:'A\xff'}", '<h1>Title</h1>');
+$check(array() === $unreadable['looks'] && in_array('original_html_style_unreadable', array_column($unreadable['diagnostics'], 'code'), true), 'A stylesheet in another encoding leaves the page importable with a finding.');
+$partial = $compileStyles('h1{font-weight:300}button{background:url(pic.svg)}', '<h1>Title</h1><button>Go</button><button>Next</button>');
+$omissions = array_column($partial['diagnostics'], 'count', 'code');
+$check(isset($partial['looks']['title']) && 2 === ($omissions['original_html_style_omitted'] ?? 0), 'Report skipped elements once per page and retain the title.');
+$largeSheet = $compileStyles(str_repeat('.other{color:red}', 16385), '<h1>Title</h1>');
+$check(in_array('original_html_style_limit', array_column($largeSheet['diagnostics'], 'code'), true), 'Report a stylesheet over the selector limit.');
 $check(array() === $readStyles(str_repeat('.other{color:red}', 9000) . 'h1{font-weight:300}', '<h1>Title</h1>' . str_repeat('<p>Text</p>', 1000)), 'Excessive selector work leaves the host defaults alone.');
 $cards = str_repeat('<a href="/"><h3>Item</h3><img src="a.png"></a>', 3);
 $paint = 'a,button{padding:10px 20px;background:blue;color:white}button{background:green}';
