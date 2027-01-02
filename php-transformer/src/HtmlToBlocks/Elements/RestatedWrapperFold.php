@@ -273,9 +273,6 @@ final class RestatedWrapperFold
     /** @var array<string, int> Per selector key, {@see self::foldReach()} for the proof under way. */
     private array $foldReaches = array();
 
-    /** @var list<array{0: array, 1: array, 2: bool}>|null */
-    private ?array $bucketedAuthorEntries = null;
-
     /** @var array<string, list<list<list<string>>>|false> Per matched selector text, {@see CssSelectorMatcher::relativeRequirements()}. */
     private array $relatives = array();
 
@@ -890,21 +887,9 @@ final class RestatedWrapperFold
         // Only a rule the fold can reach may match a descendant or a sibling
         // differently after it. A descendant keeps its own attributes, so it
         // has the same candidates in both documents.
-        $depths = array(spl_object_id($child) => 0);
-        $descendantEntries = array();
-        $reachIndex = array() === $variants && ($stateful || count($descendants) >= 128)
-            ? $this->buildReachIndex($tokenEntries)
-            : null;
-        $reachCollection = null === $reachIndex ? '' : CssSelectorMatchCache::uniqueCandidateCollection('wrapper-reachable-rules');
-        foreach ($descendants as $node) {
-            $depth = $depths[spl_object_id($node->parentNode)] + 1;
-            $depths[spl_object_id($node)] = $depth;
-            $descendantEntries[] = $this->reachableEntries($node, $before, $tokenIndex, $depth, $reachIndex, $reachCollection);
-        }
+        $descendantEntries = $this->reachableEntries($child, $descendants, $tokenEntries, $before);
         $descendantsBefore = array();
-        foreach ($descendants as $index => $node) {
-            $descendantsBefore[$index] = $this->matching($node, $before, $descendantEntries[$index]);
-        }
+        foreach ($descendantEntries as $index => $entries) $descendantsBefore[$index] = $this->matching($descendants[$index], $before, $entries);
         // A sibling's ancestors are the same before and after.
         $outsideEntries = array() === $outside ? array() : array_filter($tokenEntries, fn (array $entry): bool => isset($variants[$entry['key']]) || ! CssSelectorMatcher::dependsOnlyOnAncestors($this->matchable($entry)[1] ?? array()));
         $outsideIndex = array() === $outsideEntries ? array() : $this->subjectIndex($outsideEntries);
@@ -936,8 +921,8 @@ final class RestatedWrapperFold
             if (array() !== $projectedKeys) {
                 $takers = array();
                 foreach (array_intersect_key($childBefore + $wrapperRules, $projectedKeys) as $key => $_) $takers[$key][] = $survivor;
-                foreach ($descendants as $index => $node) {
-                    foreach (array_intersect_key($descendantsBefore[$index], $projectedKeys) as $key => $_) $takers[$key][] = $node;
+                foreach ($descendantsBefore as $index => $matched) {
+                    foreach (array_intersect_key($matched, $projectedKeys) as $key => $_) $takers[$key][] = $descendants[$index];
                 }
                 foreach ($outside as $index => $node) {
                     foreach (array_intersect_key($outsideBefore[$index], $projectedKeys) as $key => $_) $takers[$key][] = $node;
@@ -959,9 +944,7 @@ final class RestatedWrapperFold
             }
             $childAfter = $this->matched($survivor, $after, $tokenIndex);
             $descendantsAfter = array();
-            foreach ($descendants as $index => $node) {
-                $descendantsAfter[$index] = $this->matching($node, $after, $descendantEntries[$index]);
-            }
+            foreach ($descendantEntries as $index => $entries) $descendantsAfter[$index] = $this->matching($descendants[$index], $after, $entries);
             $outsideAfter = array();
             foreach ($outside as $index => $node) $outsideAfter[$index] = $this->matching($node, $after, $outsideCandidates[$index]);
 
@@ -986,8 +969,9 @@ final class RestatedWrapperFold
                 if (! isset($childAfter[$key]) && ! ($survivor !== $child && $this->matchesAsSourceTag((string) $entry['selector'], strtolower($child->tagName), $survivor, $after))) $lost[] = array($survivor, $entry);
             }
             $spared = array();
-            foreach ($descendants as $index => $node) {
-                foreach ($descendantsAfter[$index] as $key => $entry) {
+            foreach ($descendantsAfter as $index => $matched) {
+                $node = $descendants[$index];
+                foreach ($matched as $key => $entry) {
                     if (isset($descendantsBefore[$index][$key]) || isset($spared[(string) $entry['selector']]) || $this->restatesUsedValues($entry, $node, $evidence)) continue;
                     if (isset($variants[$key]) || ! $this->canSpareInside($entry, $survivor, $tokens, $descendants, $descendantsBefore, $descendantsAfter)) return $this->refusedBy($entry, 'gained:' . $entry['selector']);
                     $spared[(string) $entry['selector']] = true;
@@ -1039,7 +1023,7 @@ final class RestatedWrapperFold
                     $unread = array();
                     if (isset($tokenEntries[$key]) && ! isset($outsideEntries[$key])) foreach ($outside as $node) $unread[spl_object_id($node)] = true;
                     foreach ($descendants as $node) {
-                        if ($this->foldReach($entry) < $depths[spl_object_id($node)]) $unread[spl_object_id($node)] = true;
+                        if ($this->foldReach($entry) < self::depthBelow($node, $survivor)) $unread[spl_object_id($node)] = true;
                     }
                     foreach ($checked as [$node, $matchedBefore]) {
                         if ($matchedBefore || ! $after->matches($node, $text, $parsed, true)['matches']) continue;
@@ -3542,19 +3526,26 @@ final class RestatedWrapperFold
         return $index;
     }
 
-    /** @param array<string, array{0: string, 1: array<string, mixed>}> $variants */
-    private function buildVariantAuthorIndex(array $variants): array
+    /** @return array<string, array{order: int, sequence: int, rule: array<string, mixed>}> By selector key, in cascade order. */
+    private function authorEntries(): array
     {
-        if (array() === $variants) return array();
         if (null === $this->authorEntriesByKey) {
             $this->authorEntriesByKey = array();
             foreach ($this->session->authorStyleAnalysis()->styleRuleCandidateEntries() as $entry) {
                 $this->authorEntriesByKey[$entry['rule']['key']] = $entry;
             }
         }
+        return $this->authorEntriesByKey;
+    }
+
+    /** @param array<string, array{0: string, 1: array<string, mixed>}> $variants */
+    private function buildVariantAuthorIndex(array $variants): array
+    {
+        if (array() === $variants) return array();
+        $author = $this->authorEntries();
         $index = CssSubjectIndex::build(array());
         foreach ($variants as $key => [$text, $parsed]) {
-            $entry = $this->authorEntriesByKey[$key] ?? null;
+            $entry = $author[$key] ?? null;
             if (null === $entry) continue;
             $entry['authored_buckets'] = $this->authoredBuckets[$key] ??= CssSubjectIndex::buckets($entry['rule']['parsed'], true);
             CssSubjectIndex::insert($index, $this->subjectBuckets($text, $parsed), $entry);
@@ -3574,62 +3565,98 @@ final class RestatedWrapperFold
     }
 
     /**
-     * The rules {@see self::matched()} would read for a descendant of the
-     * child, without those the fold cannot reach and those naming a moved
-     * token whose subject it cannot be.
+     * The rules {@see self::matched()} would read for each descendant of the
+     * child, by its place in `$descendants`, without those the fold cannot
+     * reach. Few rules reach below a fold, so they are looked up by what the
+     * fold moves, and only their subjects are read: the author rules in
+     * cascade order, then the rules naming a moved token.
      *
-     * @param array<string, mixed> $tokenIndex {@see self::subjectIndex()} of the entries naming a moved token.
-     * @param array<string, mixed>|null $reachIndex Author rules reachable somewhere in this fold.
-     * @return list<array<string, mixed>>
+     * @param list<DOMElement> $descendants
+     * @param array<string, array<string, mixed>> $tokenEntries
+     * @return array<int, list<array<string, mixed>>> Without the descendants no rule is read for.
      */
-    private function reachableEntries(DOMElement $node, CssSelectorMatchCache $cache, array $tokenIndex, int $depth, ?array $reachIndex, string $reachCollection): array
+    private function reachableEntries(DOMElement $child, array $descendants, array $tokenEntries, CssSelectorMatchCache $cache): array
     {
-        $entries = array();
-        $candidates = null === $reachIndex ? $this->authorRuleCandidates($node, $cache) : $cache->styleRuleCandidates($node, $reachCollection, $reachIndex);
-        foreach ($candidates as $entry) {
-            if (null !== $this->only && ! isset($this->only[$entry['key']])) continue;
-            if (($this->foldReaches[$entry['key']] ?? $this->foldReach($entry)) >= $depth) $entries[] = $entry;
+        $author = $this->authorEntries();
+        $keys = $this->mayReach($this->authorReach ??= $this->reachByToken(array_map(static fn (array $entry): array => $entry['rule'], $author), array()));
+        $moved = array() === $this->variants ? $tokenEntries : array_intersect_key($tokenEntries, $this->mayReach($this->variantReach($tokenEntries)));
+        $index = CssSubjectIndex::build(array());
+        foreach ($keys + $moved as $key => $_) {
+            $entry = $author[$key] ?? null;
+            if (null === $entry || (null !== $this->only && ! isset($this->only[$key]))) continue;
+            if (self::REACH_NONE === $this->foldReach($entry['rule'])) continue;
+            ++$index['total'];
+            // State substitution works on selector text, so it could also
+            // rewrite a state-like string in an attribute value; a projected
+            // form can match when the original attribute value does not.
+            CssSubjectIndex::insert($index, CssSubjectIndex::buckets($entry['rule']['parsed'], true, ! isset($this->statefulRules()[$key]) && ! isset($this->variants[$key])), $entry);
         }
-        // A rule naming a moved token reads no deeper than any other: a child
-        // combinator still takes it to one depth only.
-        foreach (self::indexed($node, $tokenIndex, $cache) as $entry) {
-            if (($this->foldReaches[$entry['key']] ?? $this->foldReach($entry)) >= $depth) $entries[] = $entry;
+        $sequence = 0;
+        foreach ($moved as $key => $entry) {
+            if (self::REACH_NONE === $this->foldReach($entry)) continue;
+            ++$index['total'];
+            CssSubjectIndex::insert($index, $this->movedBuckets($entry), array('order' => self::AFTER_AUTHOR_RULES, 'sequence' => $sequence++, 'rule' => $entry));
         }
-        return $entries;
+        if (0 === $index['total']) return array();
+        $reachable = array();
+        foreach ($descendants as $position => $node) {
+            $depth = null;
+            foreach (self::indexed($node, $index, $cache) as $entry) {
+                $depth ??= self::depthBelow($node, $child);
+                if ($this->foldReaches[$entry['key']] >= $depth) $reachable[$position][] = $entry;
+            }
+        }
+        return $reachable;
+    }
+
+    /** Past the order of every author rule. */
+    private const AFTER_AUTHOR_RULES = 0x7fffffff;
+
+    private static function depthBelow(DOMElement $node, DOMElement $ancestor): int
+    {
+        for ($depth = 0; null !== $node && $node !== $ancestor; $node = $node->parentNode) ++$depth;
+        return $depth;
+    }
+
+    /** @var array<string, array<string, true>>|null {@see self::reachByToken()} of the author rules. */
+    private ?array $authorReach = null;
+
+    /**
+     * Rule keys by one token some compound left of the subject requires, or
+     * by '' where one requires none: {@see self::selectorReach()} is
+     * REACH_NONE for every rule filed under no token of the fold.
+     *
+     * @param array<string, array<string, mixed>> $entries
+     * @param array<string, array{0: string, 1: array<string, mixed>}> $variants
+     * @return array<string, array<string, true>>
+     */
+    private function reachByToken(array $entries, array $variants): array
+    {
+        $keys = array();
+        $stateRead = $this->stateRead;
+        foreach ($entries as $key => $entry) {
+            $forms = array(isset($this->statefulRules()[$key]) ? ($this->matchable($entry)[1] ?? null) : $entry['parsed']);
+            if (isset($variants[$key])) $forms[] = $variants[$key][1];
+            foreach (array_filter($forms) as $parsed) {
+                foreach (CssSelectorMatcher::relativeRequirements($parsed) ?? array(array()) as $required) {
+                    foreach ($required[0] ?? array('') as $token) $keys[$token][$key] = true;
+                }
+            }
+        }
+        $this->stateRead = $stateRead;
+        return $keys;
     }
 
     /**
-     * Index the author entries reachable anywhere in this fold. On a large
-     * subtree, reject an irrelevant selector once rather than at each node.
-     *
-     * @param array<string, array<string, mixed>> $tokenEntries
-     * @return array<string, mixed>
+     * @param array<string, array<string, true>> $keysByToken {@see self::reachByToken()}
+     * @return array<string, true>
      */
-    private function buildReachIndex(array $tokenEntries): array
+    private function mayReach(array $keysByToken): array
     {
-        if (null === $this->bucketedAuthorEntries) {
-            $this->bucketedAuthorEntries = array();
-            foreach ($this->session->authorStyleAnalysis()->styleRuleCandidateEntries() as $entry) {
-                $rule = $entry['rule'];
-                $stateless = 0 === preg_match(self::statePattern(), $rule['selector']);
-                $bucketed = array($entry, CssSubjectIndex::buckets($rule['parsed'], true, $stateless), $stateless);
-                $this->bucketedAuthorEntries[] = $bucketed;
-                if (! $stateless) $this->statefulAuthorEntries[] = $bucketed;
-            }
-        }
-        $index = CssSubjectIndex::build(array());
-        foreach (null !== $this->only && $this->only === $this->statefulRules ? $this->statefulAuthorEntries : $this->bucketedAuthorEntries as [$entry, $buckets, $stateless]) {
-            $rule = $entry['rule'];
-            if (null !== $this->only && ! isset($this->only[$rule['key']])) continue;
-            if ($stateless && ! isset($tokenEntries[$rule['key']]) && self::REACH_NONE === $this->foldReach($rule)) continue;
-            CssSubjectIndex::insert($index, $buckets, $entry);
-            ++$index['total'];
-        }
-        return $index;
+        $keys = $keysByToken[''] ?? array();
+        foreach ($this->foldTokens as $token => $_) $keys += $keysByToken[$token] ?? array();
+        return $keys;
     }
-
-    /** @var list<array{0: array<string, mixed>, 1: list<array{0: string, 1: string}>, 2: bool}> The bucketed entries that name a dynamic state. */
-    private array $statefulAuthorEntries = array();
 
     /** @var array<string, true>|null {@see self::statefulRules()} */
     private ?array $statefulRules = null;
@@ -3678,14 +3705,23 @@ final class RestatedWrapperFold
         if (array() === $entries) return array();
         $index = CssSubjectIndex::build(array());
         foreach (array_values($entries) as $order => $entry) {
-            $matchable = $this->matchable($entry);
-            if (null === $matchable) continue;
-            $buckets = $this->subjectBuckets((string) $entry['selector'], $matchable[1]);
-            $variant = $this->variants[(string) $entry['key']] ?? null;
-            if (null !== $variant) array_push($buckets, ...$this->subjectBuckets($variant[0], $variant[1]));
-            CssSubjectIndex::insert($index, $buckets, array('order' => $order, 'rule' => $entry));
+            CssSubjectIndex::insert($index, $this->movedBuckets($entry), array('order' => $order, 'rule' => $entry));
         }
         return $index;
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     * @return list<array{0: string, 1: string}> None when the entry cannot be matched.
+     */
+    private function movedBuckets(array $entry): array
+    {
+        $matchable = $this->matchable($entry);
+        if (null === $matchable) return array();
+        $buckets = $this->subjectBuckets((string) $entry['selector'], $matchable[1]);
+        $variant = $this->variants[(string) $entry['key']] ?? null;
+        if (null !== $variant) array_push($buckets, ...$this->subjectBuckets($variant[0], $variant[1]));
+        return $buckets;
     }
 
     /**
@@ -3712,6 +3748,24 @@ final class RestatedWrapperFold
         $this->variantIndexes['tokenReadsState'][$truth] = $this->stateRead;
         $this->stateRead = $stateRead || $this->stateRead;
         return $this->variantIndexes['tokens'][$truth] = $index;
+    }
+
+    /**
+     * {@see self::reachByToken()} of the entries naming a moved token under
+     * the current variants, kept for the peer folds that read the same ones.
+     *
+     * @param array<string, array<string, mixed>> $entries
+     * @return array<string, array<string, true>>
+     */
+    private function variantReach(array $entries): array
+    {
+        $keys = array_keys($entries);
+        $truth = (int) $this->stateSatisfied;
+        if (($this->variantIndexes['reachKeys'][$truth] ?? null) !== $keys) {
+            $this->variantIndexes['reachKeys'][$truth] = $keys;
+            $this->variantIndexes['reach'][$truth] = $this->reachByToken($entries, $this->variants);
+        }
+        return $this->variantIndexes['reach'][$truth];
     }
 
     /** @var array<string, true> The rules of {@see self::$foldReaches} that name a dynamic state. */

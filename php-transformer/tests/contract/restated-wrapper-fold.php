@@ -859,4 +859,27 @@ foreach (array(
     rwf_assert($folds ? $folded($markup) : $wrapperKept($markup), "{$case} should " . ($folds ? 'fold' : 'stay') . ": {$markup}");
 }
 
+// 26. What the boxes hold is asked about the rules the fold can reach. Rules
+//     that name neither box are not looked up there.
+$foldReads = static function (int $items, string $wrapperAttrs, string $css, string $metric) use ($folded): int {
+    $html = '<html><body><main><p>Intro</p><div class="col"' . $wrapperAttrs . ' data-blocks-engine-node-id="w"><div class="inner" data-blocks-engine-node-id="c">'
+        . str_repeat('<p>Text</p>', $items) . '</div></div></main></body></html>';
+    $reads = array();
+    foreach (array(false, true) as $withEvidence) {
+        $options = array('source' => 'fold-reads', 'static_css' => $css);
+        if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, array('w' => array('box' => array(8, 120, 1424, 200)), 'c' => array('box' => array(8, 120, 1424, 200))))['content'], true, 512, JSON_THROW_ON_ERROR);
+        $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+        rwf_assert(! $withEvidence || $folded((string) $result['serialized_blocks']), 'a rule the fold cannot reach should not prevent it');
+        $reads[] = (int) $result['metrics'][$metric . '_hits'] + (int) $result['metrics'][$metric . '_misses'];
+    }
+    return $reads[1] - $reads[0];
+};
+foreach (array(
+    'rules out of reach' => array('', '.col{margin:0}.col .inner{padding:1px}.far p{color:navy}.inner:hover{color:navy}', 'style_rule_candidate_cache', 0),
+) as $case => [$attrs, $css, $metric, $perElement]) {
+    $short = $foldReads(4, $attrs, $css, $metric);
+    $long = $foldReads(44, $attrs, $css, $metric);
+    rwf_assert($long - $short <= 40 * $perElement, "{$case} should not be read for what the boxes hold ({$short} reads with 4, {$long} with 44)");
+}
+
 echo "restated-wrapper-fold: ok\n";
