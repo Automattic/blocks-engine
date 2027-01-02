@@ -17,6 +17,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 final class Articles
 {
     private const TYPES = '/^(?:Article|BlogPosting|NewsArticle|OpinionNewsArticle|AnalysisNewsArticle|ReportageNewsArticle|LiveBlogPosting)$/';
+    /** A type tools write on any page, as they do og:type. It is no clear mark. */
+    private const ANY_PAGE = 'Article';
     /** Structured data of things that are not read but bought, visited, joined or looked at. */
     private const OTHER_TYPES = '/^(?:Product\w*|\w*Event|EventSeries|Course\w*|Service|Offer|Trip|TouristTrip|TouristAttraction|VisualArtwork|CreativeWorkSeries|Hotel\w*|\w*Room|Accommodation|Apartment|House|JobPosting|ProfilePage|Movie|Play|Recipe|ScholarlyArticle|SoftwareApplication|MenuItem)$/';
     private const PRICE = '/\p{Sc}\s?\d|\d\s?\p{Sc}/u';
@@ -96,7 +98,7 @@ final class Articles
     /**
      * @param string       $entry   The home page, which is never an article.
      * @param list<string> $parents Files that have pages below them.
-     * @return array{articles:array<string,array{date:?string,author:string,categories:list<string>,tags:list<string>}>,unclear:array<string,string>,undated:array<string,string>,fixed:array<string,string>,by_structure:list<string>} The unclear ones no structured data would make articles are also in `fixed`. Those found by their place in a list, not because the site calls them articles, are also in `by_structure`.
+     * @return array{articles:array<string,array{date:?string,author:string,categories:list<string>,tags:list<string>}>,order:array<string,int>,unclear:array<string,string>,undated:array<string,string>,fixed:array<string,string>,by_structure:list<string>} The unclear ones no structured data would make articles are also in `fixed`. Those found by their place in a list, not because the site calls them articles, are also in `by_structure`. `order` is the place of each article in the longest list, counted from its end.
      */
     public function find(string $entry, array $parents): array
     {
@@ -131,7 +133,7 @@ final class Articles
             }
             $reason = $page['against'] ?? ($page['structured'] ? null : $page['doubt']) ?? match (true) {
                 in_array($file, $parents, true) => 'it has pages below it',
-                $page['structured'] => null !== $page['date'] || $inList ? null : 'it gives no date and is in no list of similar pages',
+                $page['structured'] => $page['named'] || null !== $page['date'] || $inList ? null : 'it gives no date and is in no list of similar pages',
                 !$sameDay => 'no list gives its date beside those of similar pages',
                 !$newestFirst => 'the list it is in does not start with the newest',
                 !$marked => 'the same words stand beside the date on every page like it, so the date may be for something else',
@@ -146,7 +148,19 @@ final class Articles
         }
         if (array() !== $articles) $this->terms($articles);
 
-        return array('articles' => $articles, 'unclear' => $unclear, 'undated' => $undated, 'fixed' => array_filter($unclear, fn(string|int $file): bool => null !== $this->pages[$file]['against'], ARRAY_FILTER_USE_KEY), 'by_structure' => array_map(strval(...), array_keys(array_filter($articles, fn(string|int $file): bool => !$this->pages[$file]['structured'], ARRAY_FILTER_USE_KEY))));
+        return array('articles' => $articles, 'order' => $this->places(array_map(strval(...), array_keys($articles))), 'unclear' => $unclear, 'undated' => $undated, 'fixed' => array_filter($unclear, fn(string|int $file): bool => null !== $this->pages[$file]['against'], ARRAY_FILTER_USE_KEY), 'by_structure' => array_map(strval(...), array_keys(array_filter($articles, fn(string|int $file): bool => !$this->pages[$file]['structured'], ARRAY_FILTER_USE_KEY))));
+    }
+
+    /** The place of each article in the list that names most of them, from its end. @param list<string> $files @return array<string,int> */
+    private function places(array $files): array
+    {
+        $longest = array();
+        foreach ($this->order as $listed) {
+            $found = array_values(array_intersect($listed, $files));
+            if (count($found) > count($longest)) $longest = $found;
+        }
+
+        return array_flip(array_reverse(array_values(array_unique(array_merge($longest, $files)))));
     }
 
     /** How many of the given pages each page lists. @param list<string> $files @return array<string,int> */
@@ -194,7 +208,7 @@ final class Articles
 
     /**
      * @param array{html:SourceNode,head:SourceNode,body:SourceNode} $tree
-     * @return array{structured:bool,date:?string,marked:bool,several:bool,unread:?string,author:string,categories:list<string>,tags:list<string>,label:string,against:?string,doubt:?string}
+     * @return array{structured:bool,named:bool,date:?string,marked:bool,several:bool,unread:?string,author:string,categories:list<string>,tags:list<string>,label:string,against:?string,doubt:?string}
      */
     private function read(array $tree, string $file): array
     {
@@ -239,7 +253,9 @@ final class Articles
         }
         foreach ($top as $node) if ('text' === $node->type && null === self::ancestor($node, array('h1'))) foreach (self::parts($node->value) as $part) if (self::isUnreadDate($part)) $page['unread'] ??= $part;
         $given = null !== $page['date'];
-        if (!$given && 1 === count($dates)) $page['date'] = (string) array_key_first($dates);
+        $short = $words < self::WORDS || $paragraphs < 2;
+        // A day on a short marked page may be that of a trip or a party.
+        if (!$given && !($page['named'] && $short) && 1 === count($dates)) $page['date'] = (string) array_key_first($dates);
         if (1 === count($dates)) $page['label'] = self::label(reset($dates), $title);
         foreach ($top as $node) if ('' === $page['author'] && $node->isElement() && self::isAuthor($node)) $page['author'] = Whitespace::collapse($node->text());
         foreach ($nodes as $node) {
@@ -257,7 +273,7 @@ final class Articles
         $page['against'] = match (true) {
             null !== $page['against'] => $page['against'],
             self::holdsSeveral($main, $headings[0]) => 'it holds several articles',
-            $words < self::WORDS || $paragraphs < 2 => 'it has little text to read',
+            !$page['named'] && $short =>'it has little text to read',
             default => null,
         };
         $page['several'] = !$given && count($dates) > 1;
@@ -276,11 +292,11 @@ final class Articles
      * What the page's structured data and metadata say.
      *
      * @param array{html:SourceNode,head:SourceNode,body:SourceNode} $tree
-     * @return array{structured:bool,date:?string,author:string,categories:list<string>,tags:list<string>,against?:string}
+     * @return array{structured:bool,named:bool,date:?string,author:string,categories:list<string>,tags:list<string>,against?:string} `named`: its author clearly calls it an article.
      */
     private function structured(array $tree): array
     {
-        $found = array('structured' => false, 'date' => null, 'author' => '', 'categories' => array(), 'tags' => array());
+        $found = array('structured' => false, 'named' => false, 'date' => null, 'author' => '', 'categories' => array(), 'tags' => array());
         $rows = array();
         foreach ($tree['html']->findAll(static fn(SourceNode $node): bool => 'script' === $node->tag && 'application/ld+json' === strtolower(trim((string) $node->attribute('type')))) as $script) {
             $data = json_decode($script->text(), true);
@@ -290,8 +306,10 @@ final class Articles
         $articles = array();
         foreach ($rows as $row) foreach ((array) ($row['@type'] ?? array()) as $type) {
             if (!is_string($type)) continue;
-            if (preg_match(self::TYPES, $type)) $articles[] = $row;
-            elseif (preg_match(self::OTHER_TYPES, $type)) $found['against'] = 'its structured data calls it something else';
+            if (preg_match(self::TYPES, $type)) {
+                $articles[] = $row;
+                $found['named'] = $found['named'] || self::ANY_PAGE !== $type;
+            } elseif (preg_match(self::OTHER_TYPES, $type)) $found['against'] = 'its structured data calls it something else';
         }
         if (count($articles) > 1) $found['against'] = 'it holds several articles';
         $first = static fn(mixed $value): string => Whitespace::collapse(is_string($value) ? $value : (is_array($value) ? (is_string($value['name'] ?? $value[0]['name'] ?? $value[0] ?? null) ? ($value['name'] ?? $value[0]['name'] ?? $value[0]) : '') : ''));
