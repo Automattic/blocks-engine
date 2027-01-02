@@ -347,7 +347,7 @@ final class ArtifactNormalizer
             );
             $rawSha256 = $documentHash ?? (is_array($payload['payload_reference'] ?? null)
                 ? $payload['payload_reference']['sha256']
-                : hash('sha256', '' !== $contentBase64 ? (string) base64_decode($contentBase64, true) : $payload['content']));
+                : ($binary ? hash('sha256', '' !== $contentBase64 ? (string) base64_decode($contentBase64, true) : $payload['content']) : null));
             if ($binary) {
                 $normalized['raw_sha256'] = $rawSha256;
                 // The established wire digest hashes canonical base64. A raw-byte

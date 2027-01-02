@@ -35,7 +35,7 @@ final class CssNestingFlattener
         if ( ! str_contains($css, '{') ) {
             return $css;
         }
-        $key = hash('sha256', $css);
+        $key = hash('xxh128', $css);
         if ( isset(self::$memo[$key]) ) {
             return self::$memo[$key];
         }

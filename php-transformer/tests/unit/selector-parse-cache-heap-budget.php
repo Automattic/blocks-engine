@@ -61,4 +61,4 @@ if ( CssSelectorMatcher::parse($arm(0)) !== $first ) {
     $fail('an evicted selector must reparse to its first result');
 }
 
-echo sprintf('ok - 12,000 device-gated selector parses retained %.1f MB (cache %.1f MB serialized)', $retained / 1048576, CssSelectorMatcher::parseCacheBytes() / 1048576) . PHP_EOL;
+echo sprintf('ok - 12,000 device-gated selector parses retained %.1f MB (cache weighs %.1f MB)', $retained / 1048576, CssSelectorMatcher::parseCacheBytes() / 1048576) . PHP_EOL;
