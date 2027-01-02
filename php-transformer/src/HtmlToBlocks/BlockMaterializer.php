@@ -57,9 +57,9 @@ final class BlockMaterializer
         return $attributes;
     }
 
-    public function configureDeviceVisibility(string $sourceHtml): void
+    public function configureDeviceVisibility(bool $selectedDocumentVisibility): void
     {
-        $this->selectedDocumentVisibility = EngineMarker::usesSelectedDocumentVisibility($sourceHtml);
+        $this->selectedDocumentVisibility = $selectedDocumentVisibility;
     }
 
     /**

@@ -48,7 +48,8 @@ final class AuthorStylesheetProjectionContext
         public readonly bool $onlyMatchedRules = false,
         // Site plans restore route-owned body attributes; standalone block
         // fragments have no native document metadata consumer.
-        public readonly bool $nativeDocumentContext = false
+        public readonly bool $nativeDocumentContext = false,
+        public readonly bool $selectedDocumentVisibility = false
     ) {
         $this->paths = new \WeakMap();
     }
