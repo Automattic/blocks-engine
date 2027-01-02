@@ -347,7 +347,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             );
         }
 
-        $navigationAttrs = $this->responsive->withSourcePanelListDisplay($navigationAttrs, $element, $listSource, $navigationContext);
+        $navigationAttrs = $this->responsive->withSourcePanelListDisplay($navigationAttrs, $element, $listSource, $navigationContext, $navigationSource);
 
         // Declare responsive-overlay intent explicitly so the saved block carries
         // its interactive behavior in the content itself rather than relying on
@@ -400,7 +400,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withNavigationLinkColorClasses($navigationAttrs, $links);
 
         $navigationAttrs = $this->responsive->withProjectedFontFamily($navigationAttrs, $navigationSource, $navigationContext);
-        $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($navigationSource, 'never' === ($navigationAttrs['overlayMenu'] ?? '') ? $listSource : null, 'default' === ($navigationAttrs['layout']['type'] ?? '') ? ($navigationAttrs['style']['spacing']['blockGap'] ?? null) : null));
+        $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($navigationSource, 'never' === ($navigationAttrs['overlayMenu'] ?? '') && !$this->responsive->hasProjectedGridList($navigationAttrs) ? $listSource : null, 'default' === ($navigationAttrs['layout']['type'] ?? '') ? ($navigationAttrs['style']['spacing']['blockGap'] ?? null) : null));
         $navigationAttrs = $this->responsive->withSourceSubmenuIndicator($navigationAttrs, $element, $navigationContext);
         $ownsLinkColor = isset($navigationAttrs['customTextColor']);
         // The size of inline links must not resize the line they sit in.
@@ -441,13 +441,16 @@ final class NavigationPattern implements PatternRecognizerInterface
 
         if ( ! $label instanceof DOMElement ) {
             if ( $splitLandmarkOwnership ) {
+                $mobile = 'mobile' === ($navigationAttrs['overlayMenu'] ?? '');
+                $grid = $this->responsive->hasProjectedGridList($navigationAttrs);
+                $carrier = $mobile && $grid ? $this->responsive->gridListLandmarkClass($element, $navigationContext) : '';
                 return new PatternRecognitionResult(
                     $createBlock(
                         'core/group',
                         $this->responsive->withClassName(
                             $this->responsive->withClassName(
                                 array_merge($presentationAttributes($element), array( 'tagName' => strtolower($element->tagName) )),
-                                'mobile' === ($navigationAttrs['overlayMenu'] ?? '') ? self::SIDEBAR_NAVIGATION_CARRIER_CLASS : ''
+                                $mobile && !$grid ? self::SIDEBAR_NAVIGATION_CARRIER_CLASS : $carrier
                             ),
                             $landmarkScrollsList
                                 ? self::SCROLLING_LANDMARK_CLASS . ($navigationContext->submenusEscapeLandmark($element, $listSource) ? ' ' . self::UNCLIPPED_SUBMENU_CLASS : '')
@@ -926,7 +929,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             $this->responsive->projectBlockListDisplay($listSource, $navigationContext, $splitLandmarkOwnership);
         }
         $navigationAttrs['overlayMenu'] = $this->responsive->overlayMenu($element, $navigationContext);
-        $navigationAttrs = $this->responsive->withSourcePanelListDisplay($navigationAttrs, $element, $listSource, $navigationContext);
+        $navigationAttrs = $this->responsive->withSourcePanelListDisplay($navigationAttrs, $element, $listSource, $navigationContext, $cluster);
         if ( 'mobile' === $navigationAttrs['overlayMenu'] ) {
             $navigationAttrs = $this->responsive->withClassName($navigationAttrs, 'blocks-engine-native-responsive-navigation');
         }
