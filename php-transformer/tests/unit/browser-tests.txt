@@ -1,3 +1,16 @@
+captured-dialog-panels.php captured-dialog-dropdown-panel captured-dialog-resting-content
+captured-dropdown-trigger-anchor.php captured-dropdown-trigger-anchor
+collection-filter-block.php collection-filter
+collection-filter-choice-color.php collection-filter-choice-color collection-table-expansion
+runtime-dialog-trigger-button.php runtime-dialog-trigger-button
+capture-runtime-ancestor-parity.php capture-runtime-ancestor-parity
+capture-runtime-attribute-parity.php capture-runtime-attribute-parity
+captured-dialog-drawn-controls.php captured-dialog-drawn-controls
+captured-modal-source-fragment.php captured-modal-source-fragment
+scriptless-device-overlay-resting.php scriptless-device-overlay-resting
+collapsed-menu-dialog-copy.php collapsed-menu-dialog-copy
+shell-header-phone-menu-opened-with-interaction-report.php shell-header-phone-menu-opened-with-interaction-report
+form-submit-centred-carrier.php form-submit-centred-carrier
 loose-link-position
 placed-drawing-width
 text-run-in-phone-grid
@@ -23,3 +36,66 @@ editor-block-text-lines
 visual-content-editor-parity
 device-variant-custom-properties
 shared-captured-native-dialog
+details-control-presentation
+fill-image-flex-row
+replayed-picture-image-presentation
+flex-item-image-editor-margin
+font-face-weight-range
+navigation-scroll-controls
+captured-choice-group-scroller
+captured-panel-class-disclosure
+captured-panel-backdrop
+field-reveal
+captured-menu-trigger-label
+fill-layer-editor-selection
+device-rich-text-editor-layout
+device-line-break-editor-layout
+frame-content-editor-layout
+click-through-layer-editor-selection
+editor-off-canvas-drawer
+floated-image-editor-selection
+image-overlay-layer-editor-selection
+behind-content-image-editor-selection
+size-contained-image-backdrop-editor
+image-backdrop-parallax-margin-editor
+focused-empty-rich-text-editor
+important-fill-image-editor-selection
+inline-layout-carrier-editor-focus
+boxless-carrier-editor-click
+inline-layout-carrier-box-controls
+addressable-inline-carrier-box
+text-link-layout-carrier-click
+blockified-link-carrier-click
+stretched-media-card-click
+standalone-break-spacing.php
+icon-anchor-bar
+image-caption-inline-svg-icon
+form-label-marker-gap.php
+search-decorative-icon
+search-drawn-icon
+background-paint-button-signal.php
+form-marker-conditional-gap.php
+list-item-inline-span-line-box
+standalone-break-runs
+unreferenced-definitions-svg-footprint.php
+viewport-entrance-binding-loss
+editor-resting-state
+shell-transport-editor-click
+native-button-disabled-state
+native-button-default-background
+native-grid-button-stretch
+contract/sibling-link-lists-browser.mjs
+orphan-list-item
+background-image-position
+contract/background-shorthand-size-browser.mjs
+carousel-inline-image-slides
+carousel-placed-controls
+carousel-multi-frame-slideshow
+carousel-initialized-slideshow
+contract/background-image-selector-ownership-browser.mjs
+contract/background-image-generated-overlay-browser.mjs
+contract/background-image-rounded-host-browser.mjs
+image-height-clamp-intrinsic-width
+image-inline-viewport-height
+accordion-presentation
+accordion-open-state
