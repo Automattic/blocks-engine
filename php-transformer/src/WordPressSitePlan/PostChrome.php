@@ -180,9 +180,29 @@ final class PostChrome
     }
 
     /**
+     * Record posts whose composer is absent from the default device. If their
+     * chrome cannot be factored, their device islands still own the composer;
+     * replacing them with a shared template fallback would also lose the gate.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     */
+    public static function markDeviceOnlyCommentAreas(array &$pages): bool
+    {
+        $found = false;
+        foreach ($pages as &$page) {
+            if ('post' !== ($page['post_type'] ?? null)) continue;
+            $areas = self::commentAreas((string) ($page['canonical_block_markup'] ?? ''));
+            if (array() === $areas || in_array(true, array_column($areas, 'default'), true)) continue;
+            $page['metadata']['post_meta'][CommentAreaRuntime::DEVICE_ONLY_META] = '1';
+            $found = true;
+        }
+        return $found;
+    }
+
+    /**
      * Take the areas out of the given pages. A post keeps its areas while its
-     * chrome is factored, so they reach the single template in the place each
-     * device copy gives them; what is left in a post's content is not chrome.
+     * chrome is factored, so they reach the single template in their source
+     * positions. A device-only area stays in place even if it could not move.
      *
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $declarations
@@ -193,6 +213,7 @@ final class PostChrome
         $edits = array();
         foreach ($pages as $key => $page) {
             if (!$posts && 'post' === ($page['post_type'] ?? null)) continue;
+            if (isset($page['metadata']['post_meta'][CommentAreaRuntime::DEVICE_ONLY_META])) continue;
             foreach (self::commentAreas((string) ($page['canonical_block_markup'] ?? '')) as $area) $edits[$key][$area['offset']] = array('', $area['length']);
         }
         BindingAnchors::rewriteDocuments($pages, $edits, $declarations, $records);
@@ -205,7 +226,7 @@ final class PostChrome
      * @param array<int,array<string,mixed>> $pages
      * @return array{markup:string,source_path:string}|null
      */
-    public static function sharedCommentArea(array $pages): ?array
+    public static function sharedCommentArea(array $pages, bool $guardFallback): ?array
     {
         $shared = null;
         foreach ($pages as $page) {
@@ -218,6 +239,7 @@ final class PostChrome
                 unset($attrs['metadata']['blockVisibility']['viewport']);
                 if (empty($attrs['metadata']['blockVisibility'])) unset($attrs['metadata']['blockVisibility']);
                 if (empty($attrs['metadata'])) unset($attrs['metadata']);
+                if ($guardFallback) $attrs['metadata'][RenderMetadataVocabulary::COMMENT_AREA_FALLBACK] = true;
                 $name = PostBlocks::sourceBlockName($box);
                 $box = '<!-- wp:' . $name . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' -->' . substr($box, $end);
                 $deviceClasses = array_filter(preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), static fn (string $class): bool => CaptureEvidence::isDeviceIslandClass($class)

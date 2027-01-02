@@ -5,6 +5,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\CommentAreaRuntime;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
@@ -94,6 +95,7 @@ $filters = array();
 function add_filter(string $hook, callable $callback): void { $GLOBALS['filters'][$hook][] = $callback; }
 function add_action(string $hook, callable $callback): void {}
 function get_the_ID(): int { return 7; }
+function get_post_meta(int $id, string $key, bool $single): string { return $GLOBALS['post_meta'][$id][$key] ?? ''; }
 function wp_register_script(): void {}
 function wp_enqueue_script(): void {}
 function wp_add_inline_script(): void {}
@@ -119,6 +121,37 @@ $rendered = '<div class="wp-block-comments"><form id="commentform"></form></div>
 $assert('<div data-blocks-engine-comment-area="7" class="wp-block-comments"><form id="commentform"></form></div>' === $render($marked, $rendered), 'The first copy renders the area.');
 $assert('<div class="wp-block-comments" data-blocks-engine-comment-area="7"></div>' === $render($marked, $rendered), 'The next copy renders its empty place, without a second form or repeated ids.');
 $assert($rendered === $render(array('blockName' => 'core/comments', 'attrs' => array()), $rendered), 'Other comments blocks are left alone.');
+
+// One document may hold device islands, rather than a complete copy per
+// device. The absence of a default composer is part of that document.
+$island = static fn (string $device): string => '<div ' . CaptureEvidence::DEVICE_ONLY . '="' . $device . '"><hr><div' . $marker . '><button type="button">Write a field note</button></div></div>';
+$islandPost = '<html><head><title>Garden journal</title><meta property="og:type" content="article"><meta property="article:published_time" content="2026-03-01T00:00:00Z"></head><body><main><article><h1>Garden journal</h1><p>The first seedlings are ready.</p></article><section><h2>More from the garden</h2><p>A guide to starting seeds.</p></section><section><h2>Garden discussion</h2>' . $island('mobile') . $island('tablet') . '</section></main></body></html>';
+$islands = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<h1>Garden notebook</h1>', 'journal/index.html' => $islandPost), 'class_namespace' => 'garden'))->toWordPressSitePlanView()['wordpress_site_plan'];
+$islandEntry = array_column($islands['pages'], null, 'source_path')['journal/index.html'];
+$islandTemplate = array_column($islands['templates'], 'canonical_block_markup', 'slug')[$islandEntry['route_template'] ?? 'single'];
+$islandPlaced = preg_replace_callback('~<!-- wp:post-content(?: \{.*?\})? /-->~', static fn (): string => $islandEntry['canonical_block_markup'], $islandTemplate);
+$islandDom = new DOMDocument();
+$islandDom->loadHTML($islandPlaced, LIBXML_NOERROR | LIBXML_NOWARNING);
+$islandLaunchers = (new DOMXPath($islandDom))->query('//section[h2="Garden discussion"]/div/div[contains(concat(" ", normalize-space(@class), " "), " comment-composer-launcher ")]');
+$assert(2 === $islandLaunchers->length && 2 === substr_count($islandEntry['canonical_block_markup'], $form), 'Unfactored composers stay in their original device islands after the article and recommendations.');
+foreach ($islandLaunchers as $i => $launcher) {
+    $gate = $launcher->parentNode->previousSibling;
+    $other = 0 === $i ? 'tablet' : 'mobile';
+    $assert($gate instanceof DOMComment && str_contains($gate->textContent, '"desktop":false')
+        && str_contains($gate->textContent, '"' . $other . '":false'), 'Each composer keeps its original device gate.');
+}
+$index = new BlockMarkupIndex($islandTemplate);
+$fallback = null;
+foreach ($index->ranges() as $range) {
+    $block = substr($islandTemplate, $range['offset'], $range['length']);
+    if (!preg_match('~^<!-- wp:group (\{.*?\}) -->~s', $block, $attrs)) continue;
+    $attrs = json_decode($attrs[1], true, flags: JSON_THROW_ON_ERROR);
+    if (isset($attrs['metadata']['blocksEngineCommentAreaFallback'])) $fallback = array('blockName' => 'core/group', 'attrs' => $attrs);
+}
+$assert(null !== $fallback, 'The generic single template still offers a fallback composer.');
+$assert($rendered === $render($fallback, $rendered), 'An authored post still renders the fallback.');
+$GLOBALS['post_meta'][7] = $islandEntry['metadata']['post_meta'];
+$assert('' === $render($fallback, $rendered), 'The fallback wrapper takes no space on a post with its own device-only composers.');
 
 $ordinary = $compile('');
 foreach (array($ordinary, $compile(str_replace('true', 'false', $marker))) as $unmarked) {
