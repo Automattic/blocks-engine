@@ -40,6 +40,8 @@ const cases = [
         </style><main><ol class="plot"><li style="--score:5"><b>5</b><i></i><span>Sat</span></li><li style="--score:8"><b>8</b><i></i><span>Sun</span></li></ol></main>`,
         scope: '.plot', published: 'li :is(i,.blocks-engine-empty-visual-group)', editor: 'li .blocks-engine-empty-visual-group', type: 'core/group', count: 2,
         paint: ['rgb(29, 81, 160)', 'rgb(198, 50, 21)'],
+        // The section's content-only lock protects its structure, the bars too.
+        locked: true,
     },
 ];
 
@@ -104,6 +106,10 @@ try {
                 const block = target.locator('xpath=ancestor-or-self::*[@data-block][1]');
                 const id = await block.getAttribute('data-block');
                 assert.equal(await block.getAttribute('data-type'), test.type);
+                if (test.locked) {
+                    assert.notEqual(await block.getAttribute('inert'), null, 'a locked box stays protected');
+                    continue;
+                }
                 await target.click();
                 await page.waitForFunction(id => wp.data.select('core/block-editor').getSelectedBlockClientId() === id, id);
                 // Edit through the selected block and check the canvas reflects it.
