@@ -2750,8 +2750,9 @@ final class StyleResolver implements ElementPresentationResolver
             }
 
             $specificity = $this->cascade->specificity($rule['selector']);
+            $isRecipe = $recipeOrigins && $this->isClassRecipeSelector((string) $rule['selector']);
             foreach ( $rule['declarations'] as $property => $value ) {
-                if ($recipeOrigins) $recipes[$sequence + 1] = $this->isClassRecipeSelector((string) $rule['selector']);
+                if ($recipeOrigins) $recipes[$sequence + 1] = $isRecipe;
                 $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($cascade, (string) $property, (string) $value, false, $specificity, ++$sequence, $rule['layerRank'] ?? null);
             }
         }
