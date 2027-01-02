@@ -19,6 +19,12 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\GeneratedGutenbergClassPoli
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /**
  * Resolves source CSS into native block presentation attributes.
  */
@@ -1129,8 +1135,10 @@ final class StyleResolver implements ElementPresentationResolver
     {
         $value = '';
         foreach ( $this->unsupportedSelectorRuleCandidates($element) as $rule ) {
+            $declared = trim((string) ( $rule['declarations'][$property] ?? '' ));
             $selector = (string) ( $rule['selector'] ?? '' );
-            if ( ! $this->unsupportedSelectorReferencesElement($selector, $element)
+            if ( '' === $declared
+                || ! $this->unsupportedSelectorReferencesElement($selector, $element)
                 // The matcher reads this one, and it names the element only as
                 // part of another subject's path (`.item .label`).
                 || ( $this->stylesheetRuleAnalyzer()->isSupportedCssSelector($selector) && ! $this->session->sourceStyleResolutionState()->matches($element, $selector) )
@@ -1138,10 +1146,7 @@ final class StyleResolver implements ElementPresentationResolver
             ) {
                 continue;
             }
-            $declared = trim((string) ( $rule['declarations'][$property] ?? '' ));
-            if ( '' !== $declared ) {
-                $value = $declared;
-            }
+            $value = $declared;
         }
 
         return $value;
@@ -2750,8 +2755,9 @@ final class StyleResolver implements ElementPresentationResolver
             }
 
             $specificity = $this->cascade->specificity($rule['selector']);
+            $isRecipe = $recipeOrigins && $this->isClassRecipeSelector((string) $rule['selector']);
             foreach ( $rule['declarations'] as $property => $value ) {
-                if ($recipeOrigins) $recipes[$sequence + 1] = $this->isClassRecipeSelector((string) $rule['selector']);
+                if ($recipeOrigins) $recipes[$sequence + 1] = $isRecipe;
                 $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($cascade, (string) $property, (string) $value, false, $specificity, ++$sequence, $rule['layerRank'] ?? null);
             }
         }

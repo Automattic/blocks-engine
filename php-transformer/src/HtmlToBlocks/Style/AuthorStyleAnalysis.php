@@ -24,6 +24,13 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use DOMElement;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /** Per-transform author stylesheet inputs, source indexes, and selector state. */
 final class AuthorStyleAnalysis
 {
@@ -114,6 +121,8 @@ final class AuthorStyleAnalysis
     private array $sourceClassMarkers = array();
     private readonly string $authorCssIdentity;
     private ?string $journalAtRuleIdentity = null;
+    /** Of every stylesheet, where a journal depends on all of them. */
+    private ?string $journalStylesheetIdentity = null;
     /** @var array<string, mixed>|false|null Subject index over journal selectors; false when one cannot be narrowed. */
     private array|false|null $journalSelectorIndex = null;
     private ?\DOMXPath $sourceXPath = null;
@@ -350,6 +359,7 @@ final class AuthorStyleAnalysis
         $this->styleRuleMatchIndex = null;
         $this->subjectRuleCandidateIndexes = array();
         $this->subjectVariantProperties = array();
+        $this->subjectVariantIndex = null;
         $this->subjectRuleCandidateCollections = array();
         $this->captureOnlySelectors = null;
         $this->captureDevices = null;
@@ -793,6 +803,11 @@ final class AuthorStyleAnalysis
 
     private int $subjectVariantRevision = 0;
 
+    /** @var array<string, mixed>|null The rules limited to a device or a condition, by subject. */
+    private ?array $subjectVariantIndex = null;
+
+    private string $subjectVariantCollection = '';
+
     /**
      * The properties, as keys, a rule limited to a device or a condition
      * declares among the element's {@see subjectRuleCandidates()}. Callers
@@ -812,11 +827,21 @@ final class AuthorStyleAnalysis
         if ( isset($this->subjectVariantProperties[$key]) ) {
             return $this->subjectVariantProperties[$key];
         }
+        if ( null === $this->subjectVariantIndex ) {
+            // Most rules hold on every device, so only the others are indexed.
+            $this->subjectVariantIndex = CssSubjectIndex::buildForSelectorLists(
+                array_values(array_filter($this->styleRules, static fn (array $rule): bool => array() !== ($rule['capture_devices'] ?? array()) || array() !== ($rule['conditions'] ?? array()))),
+                static fn (array $rule): array => array_map(
+                    static fn (array $selector): array => $selector['parsed'] ?? array(),
+                    $rule['selectors']
+                ),
+                true
+            );
+            $this->subjectVariantCollection = CssSelectorMatchCache::uniqueCandidateCollection('author-variant-rules');
+        }
         $properties = array();
-        foreach ( $this->subjectRuleCandidates($element, attributeValues: true) as $rule ) {
-            if ( array() !== ($rule['capture_devices'] ?? array()) || array() !== ($rule['conditions'] ?? array()) ) {
-                $properties += $rule['declarations'];
-            }
+        foreach ( $cache->styleRuleCandidates($element, $this->subjectVariantCollection, $this->subjectVariantIndex) as $rule ) {
+            $properties += $rule['declarations'];
         }
         return $this->subjectVariantProperties[$key] = $properties;
     }
@@ -1097,7 +1122,8 @@ final class AuthorStyleAnalysis
         if ( false === $index ) {
             // The established whole-CSS context remains safe for selectors
             // whose observable context we cannot narrow.
-            return hash('sha256', serialize(array($this->contextIdentity($element), $this->stylesheetAssets)));
+            $this->journalStylesheetIdentity ??= hash('sha256', serialize($this->stylesheetAssets));
+            return hash('sha256', $this->contextIdentity($element) . "\0" . $this->journalStylesheetIdentity);
         }
         $nodes = array($element);
         foreach ( $element->getElementsByTagName('*') as $node ) $nodes[] = $node;

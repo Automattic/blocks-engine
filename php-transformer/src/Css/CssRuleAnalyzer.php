@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
+use function count;
+use function strlen;
+
 /**
  * Bounded, source-preserving CSS rule analysis for consumers that need declared
  * cascade facts without implementing a second stylesheet parser.

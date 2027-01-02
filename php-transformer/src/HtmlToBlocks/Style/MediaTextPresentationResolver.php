@@ -10,6 +10,10 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
 use DOMElement;
 
+use function in_array;
+use function is_array;
+use function strlen;
+
 /** Resolves source presentation for native media-text blocks. */
 final class MediaTextPresentationResolver
 {

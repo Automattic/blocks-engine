@@ -8,6 +8,10 @@ use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use DOMElement;
 
+use function count;
+use function in_array;
+use function strlen;
+
 /**
  * The single owner of navigation/menu class token heuristics.
  *

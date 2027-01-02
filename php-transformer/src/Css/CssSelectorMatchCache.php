@@ -12,6 +12,7 @@ use function array_key_exists;
 use function chr;
 use function count;
 use function is_array;
+use function is_int;
 use function is_string;
 use function ord;
 use function strlen;
@@ -293,11 +294,28 @@ final class CssSelectorMatchCache
      */
     private array $subjectAttributes = array();
 
-    /** The connected element matches() read last, with the attribute values it asked for. */
+    /**
+     * The connected element {@see matches()} read last. Callers ask about one
+     * element for a whole list of rules, so what a check needs of it is read
+     * once and dropped with the next element.
+     */
     private ?DOMElement $readElement = null;
 
-    /** @var array<string, string|null> */
+    private string $readKey = '';
+
+    /** The match element id of the element's position, and of its subject signature, once asked for. */
+    private ?int $readPositionId = null;
+
+    private ?int $readSubjectId = null;
+
+    /** @var array<string, string|null> The attribute values asked for. */
     private array $readAttributes = array();
+
+    /** The parent whose lineage answers for required ancestors, or null when it cannot. */
+    private ?DOMElement $readParent = null;
+
+    /** @var \ArrayObject<string, bool>|null What is known to be offered by the parent's lineage; null rejects nothing. */
+    private ?\ArrayObject $readLineage = null;
 
     public int $subjectAttributeRejections = 0;
 
@@ -323,7 +341,7 @@ final class CssSelectorMatchCache
      * Whether an element or one of its ancestors offers a token. Siblings ask
      * about the same parent, and a form asks for a page's every selector.
      *
-     * @var WeakMap<DOMElement, array<string, bool>>|null
+     * @var WeakMap<DOMElement, \ArrayObject<string, bool>>|null
      */
     private ?WeakMap $ancestorAnswers = null;
 
@@ -371,34 +389,41 @@ final class CssSelectorMatchCache
             $this->ancestorAnswerCount = count($asked);
         }
         foreach ( $asked as $node ) {
-            $answers = $this->ancestorAnswers[$node] ?? array();
-            $answers[$token] = $offers;
-            $this->ancestorAnswers[$node] = $answers;
+            // Held by an object, so an answer is added without copying the others.
+            $this->ancestorAnswers[$node] ??= new \ArrayObject();
+            $this->ancestorAnswers[$node][$token] = $offers;
         }
         return $offers;
     }
 
+    /** Read what {@see matches()} needs of an element, whichever selector it asks about. */
+    private function readElement(DOMElement $element): void
+    {
+        $this->readKey = $this->elementKey($element);
+        // A detached element's key can change, and its values with it.
+        $this->readElement = $element->isConnected ? $element : null;
+        $this->readPositionId = $this->readSubjectId = null;
+        $this->readAttributes = array();
+        $parent = $element->parentNode;
+        $this->readParent = $parent instanceof DOMElement ? $parent : null;
+        // A detached subtree can still be attached elsewhere.
+        $this->readLineage = $this->assumesState || ( null !== $this->readParent && null === $this->readElement )
+            ? null
+            : ( null === $this->readParent ? null : $this->ancestorAnswers[$this->readParent] ?? null ) ?? new \ArrayObject();
+    }
+
     /**
-     * Whether some required token is on no ancestor of a connected element.
+     * Whether some required token is on no ancestor of the element read last.
      *
      * @param list<string> $required
      */
-    private function lacksAncestorFor(DOMElement $element, array $required): bool
+    private function lacksAncestorFor(array $required): bool
     {
-        if ( $this->assumesState ) {
-            return false;
-        }
-        $parent = $element->parentNode;
-        if ( ! $parent instanceof DOMElement ) {
-            return array() !== $required;
-        }
-        $answers = $this->ancestorAnswers[$parent] ?? null;
-        // A detached subtree can still be attached elsewhere.
-        if ( null === $answers && ! $parent->isConnected ) {
+        if ( null === $this->readLineage ) {
             return false;
         }
         foreach ( $required as $token ) {
-            if ( ! ( $answers[$token] ?? $this->lineageOffers($parent, $token) ) ) {
+            if ( ! ( $this->readLineage[$token] ??= null !== $this->readParent && $this->lineageOffers($this->readParent, $token) ) ) {
                 return true;
             }
         }
@@ -414,6 +439,7 @@ final class CssSelectorMatchCache
     public function assumeClasses(DOMElement $element, array $classes): void
     {
         $this->assumesState = true;
+        $this->readElement = null;
         $this->classTokens[$this->elementKey($element)] = array_values(array_unique(array_merge($this->classTokens($element), $classes)));
     }
 
@@ -423,7 +449,6 @@ final class CssSelectorMatchCache
         $this->assumesState = true;
         $this->attributes[$this->elementKey($element)][$name] = $value;
         $this->readElement = null;
-        $this->readAttributes = array();
     }
 
     /** @return list<string> */
@@ -654,41 +679,37 @@ final class CssSelectorMatchCache
         if ( isset($this->unsupportedSelectors[$selectorId]) ) {
             return self::RESULTS[3];
         }
+        $reader = $inputs ?? $this;
+        if ( $element !== $reader->readElement ) {
+            $reader->readElement($element);
+        }
         $required = $this->subjectAttributes[$selectorId] ?? null;
         if ( null !== $required ) {
-            // Callers ask about one element for a whole list of rules.
-            if ( null !== $inputs ) {
-                $value = $inputs->attribute($element, $required[0]);
-            } elseif ( $element === $this->readElement && array_key_exists($required[0], $this->readAttributes) ) {
-                $value = $this->readAttributes[$required[0]];
-            } else {
-                $value = $this->attribute($element, $required[0]);
-                if ( $element === $this->readElement ) {
-                    $this->readAttributes[$required[0]] = $value;
-                } elseif ( $element->isConnected ) {
-                    // A detached element's key can change, and its values with it.
-                    $this->readElement = $element;
-                    $this->readAttributes = array($required[0] => $value);
-                }
+            if ( ! array_key_exists($required[0], $reader->readAttributes) ) {
+                $reader->readAttributes[$required[0]] = $reader->attribute($element, $required[0]);
             }
-            if ( $value !== $required[1] ) {
+            if ( $reader->readAttributes[$required[0]] !== $required[1] ) {
                 ++$this->subjectAttributeRejections;
                 return self::RESULTS[1];
             }
         }
-        if ( isset($this->requiredAncestorTokens[$selectorId]) && ($inputs ?? $this)->lacksAncestorFor($element, $this->requiredAncestorTokens[$selectorId]) ) {
+        if ( isset($this->requiredAncestorTokens[$selectorId]) && $reader->lacksAncestorFor($this->requiredAncestorTokens[$selectorId]) ) {
             ++$this->ancestorRejections;
             return self::RESULTS[1];
         }
-        if (null !== $subject && $this->subjectOnlySelectors[$selectorId]) {
+        $subjectOnly = $this->subjectOnlySelectors[$selectorId] ??= CssSelectorMatcher::dependsOnlyOnSubject($selector);
+        if (null !== $subject && $subjectOnly) {
             $elementId = $this->matchElementIds['local:' . $subject] ??= count($this->matchElementIds);
-        } elseif (null !== $ancestry && ! $this->subjectOnlySelectors[$selectorId] && $this->ancestorOnlySelectors[$selectorId]) {
+        } elseif (null !== $ancestry && ! $subjectOnly && ( $this->ancestorOnlySelectors[$selectorId] ??= CssSelectorMatcher::dependsOnlyOnAncestors($selector) )) {
             $elementId = $this->matchElementIds['ancestry:' . $ancestry] ??= count($this->matchElementIds);
         } elseif (null !== $inputs) {
             // Positional results must never enter the cross-document cache.
             return $inputs->matches($element, $selectorText, $selector, $accountForPseudoStateSuffix);
+        } elseif ($subjectOnly) {
+            ++$this->subjectMatchLookups;
+            $elementId = $this->readSubjectId ??= $this->subjectElementId($element, $this->readKey);
         } else {
-            $elementId = $this->matchElementId($element, $selectorId, $selector);
+            $elementId = $this->readPositionId ??= $this->matchElementIds[$this->readKey] ??= count($this->matchElementIds);
         }
         if ( isset($this->matchRows[$selectorId]) ) {
             $offset = ($elementId >> 2) - $this->matchRowBases[$selectorId];
@@ -907,7 +928,6 @@ final class CssSelectorMatchCache
         $this->ancestorOnlySelectors = array();
         $this->subjectAttributes = array();
         $this->readElement = null;
-        $this->readAttributes = array();
         $this->requiredAncestorTokens = array();
         $this->unsupportedSelectors = array();
         $this->ancestorTokens = null;
@@ -965,6 +985,11 @@ final class CssSelectorMatchCache
      */
     private function candidateOrderIsSignatureExact(array $candidates): bool
     {
+        $first = array_key_first($candidates);
+        // Keyed by their order alone, no two entries share a position.
+        if ( null === $first || ( is_int($first) && ! isset($candidates[$first]['sequence']) ) ) {
+            return true;
+        }
         $previous = null;
         foreach ( $candidates as $candidate ) {
             if (
@@ -995,8 +1020,6 @@ final class CssSelectorMatchCache
             }
         }
         $selectorId = count($this->selectorIds) + count($this->suffixSelectorIds);
-        $this->subjectOnlySelectors[$selectorId] = CssSelectorMatcher::dependsOnlyOnSubject($selector);
-        $this->ancestorOnlySelectors[$selectorId] = CssSelectorMatcher::dependsOnlyOnAncestors($selector);
         if ( ($selector['supported'] ?? false) && ($accountForPseudoStateSuffix || null === ($selector['pseudo_state_suffix_span'] ?? null)) ) {
             $required = CssSelectorMatcher::requiredSubjectAttribute($selector);
             if ( null !== $required ) {
@@ -1123,21 +1146,14 @@ final class CssSelectorMatchCache
     }
 
     /**
-     * The interned id a result is stored under. A selector that reads only
-     * its subject's tag name and attributes gives the same result on every
-     * element with the same tag name and attributes, so its result is keyed
-     * by that full signature. Every other selector reads the element's
-     * position and keeps the element key. Both are interned to one id space.
-     *
-     * @param array<string, mixed> $selector
+     * The interned id the results of a subject-only selector are stored under.
+     * It gives the same result on every element with the same tag name and
+     * attributes, so its result is keyed by that full signature. Every other
+     * selector reads the element's position and keeps the element key. Both
+     * are interned to one id space.
      */
-    private function matchElementId(DOMElement $element, int $selectorId, array $selector): int
+    private function subjectElementId(DOMElement $element, string $elementKey): int
     {
-        $elementKey = $this->elementKey($element);
-        if ( ! $this->subjectOnlySelectors[$selectorId] || ! ($selector['supported'] ?? false) ) {
-            return $this->matchElementIds[$elementKey] ??= count($this->matchElementIds);
-        }
-        ++$this->subjectMatchLookups;
         if ( isset($this->subjectSignatures[$elementKey]) ) {
             return $this->subjectSignatures[$elementKey];
         }
@@ -1176,6 +1192,7 @@ final class CssSelectorMatchCache
     public function bindElementKey(DOMElement $element, string $key): void
     {
         $this->connectedElementKeys[$element] = $key;
+        $this->readElement = null;
     }
 
     /**
@@ -1193,12 +1210,17 @@ final class CssSelectorMatchCache
         $this->boundElements = $elements;
         $this->boundPrefix = $prefix;
         $this->boundIds = array();
+        $this->readElement = null;
         foreach ($elements as $id => $element) $this->boundIds[spl_object_id($element)] = $id;
     }
 
     /** Element identity within this cache revision, shared by per-element style memos. */
     public function elementKey(DOMElement $element): string
     {
+        if ( $element === $this->readElement ) {
+            ++$this->connectedElementKeyHits;
+            return $this->readKey;
+        }
         $bound = $this->boundIds[spl_object_id($element)] ?? null;
         if ( null !== $bound && $this->boundElements[$bound] === $element ) {
             ++$this->connectedElementKeyHits;

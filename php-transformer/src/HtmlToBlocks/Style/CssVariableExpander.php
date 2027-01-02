@@ -5,6 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 
+use function array_key_exists;
+use function is_string;
+use function strlen;
+
 /** Bounded substitution shared by element-scoped custom-property resolvers. */
 final class CssVariableExpander
 {
@@ -26,6 +30,9 @@ final class CssVariableExpander
      */
     public static function expand(string $value, callable $resolve, int $depth = 0, ?callable $keep = null, array $active = array()): ?string
     {
+        if ( ! str_contains($value, 'var(') && $depth <= self::MAX_EXPANSION_DEPTH ) {
+            return strlen($value) > self::MAX_EXPANDED_BYTES ? null : trim($value);
+        }
         $steps = 4096;
         $memo = array();
         $expanded = self::expandValue($value, $resolve, $depth, $keep, $active, $steps, $memo);
@@ -48,7 +55,11 @@ final class CssVariableExpander
             if ( --$steps < 0 ) {
                 return null;
             }
-            $close = CssSyntaxScanner::matchingClose($value, $start + 3);
+            // Most references name a variable and nothing else.
+            $close = $start + 4 + strcspn($value, "()\"'\\/[]", $start + 4);
+            if ( ')' !== ( $value[$close] ?? '' ) ) {
+                $close = CssSyntaxScanner::matchingClose($value, $start + 3);
+            }
             if ( null === $close ) {
                 return null;
             }
@@ -94,7 +105,7 @@ final class CssVariableExpander
     private static function topLevelComma(string $arguments): ?int
     {
         $depth = 0;
-        for ( $index = 0, $length = strlen($arguments); $index < $length; ++$index ) {
+        for ( $index = strcspn($arguments, '(),'), $length = strlen($arguments); $index < $length; $index += 1 + strcspn($arguments, '(),', $index + 1) ) {
             $character = $arguments[$index];
             if ( '(' === $character ) {
                 ++$depth;
