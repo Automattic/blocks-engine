@@ -130,6 +130,7 @@ final class DeviceOverlayCascade
                 $swapped = $swapped || isset($this->swapped[$text]);
             }
             if (array() !== $selectors) $rules[] = array(
+                'position' => count($rules),
                 'selectors' => $selectors,
                 'declarations' => $rule['declarations'],
                 'conditions' => $rule['conditions'] ?? array(),
@@ -301,27 +302,40 @@ final class DeviceOverlayCascade
     {
         $cache = $this->devices[$view];
         $replayed = isset($this->replayed[$element]) && $cache !== $this->captured;
-        $rules = $replayed
+        $candidates = $replayed
             ? $cache->styleRuleCandidates($element, $this->collection, $this->index)
             : $this->applicable($element);
-        $gated = $conditional = false;
-        $swapped = $replayed;
-        foreach ($rules as $rule) {
-            $gated = $gated || array() !== $rule['devices'];
-            $conditional = $conditional || array() !== $rule['conditions'];
-            $swapped = $swapped || ($rule['swapped'] && $cache !== $this->captured);
-        }
         $reading = $this->reading[$view] ?? $view;
         $width = $this->widths[$view];
-        $key = ($swapped ? $view : '') . '|' . ($gated ? $reading : '') . '|' . ($conditional ? $width : '');
+        $rules = array();
+        $applied = '';
+        $conditional = false;
+        foreach ($candidates as $rule) {
+            if (array() !== $rule['devices'] && !in_array($reading, $rule['devices'], true)) continue;
+            // applicable() already matched the rules no replay can change.
+            if ($replayed || $rule['swapped']) {
+                $matched = array();
+                foreach ($rule['selectors'] as $selector) {
+                    $matches = $replayed || isset($this->swapped[$selector]) ? $cache : $this->captured;
+                    if ($matches->matches($element, $selector, $this->selectors[$selector])['matches']) $matched[] = $selector;
+                }
+                if (array() === $matched) continue;
+                if (count($matched) !== count($rule['selectors'])) {
+                    $rule['selectors'] = $matched;
+                    $applied .= "\0" . implode("\0", $matched);
+                }
+            }
+            $conditional = $conditional || array() !== $rule['conditions'];
+            $applied .= "\0" . $rule['position'];
+            $rules[] = $rule;
+        }
+        $style = $cache->attribute($element, 'style') ?? '';
+        $key = $applied . '|' . ($conditional ? $width : '') . '|' . $style;
         $known = $this->declarations[$element] ?? array();
         if (!isset($known[$key])) {
-            if ($gated) $rules = array_filter($rules, static fn(array $rule): bool => array() === $rule['devices'] || in_array($reading, $rule['devices'], true));
-            $matches = fn(string $selector): bool => ($replayed || isset($this->swapped[$selector]) ? $cache : $this->captured)
-                ->matches($element, $selector, $this->selectors[$selector])['matches'];
             // Hold media conditions constant: this comparison isolates the
             // overlay, not responsive styles already owned by media queries.
-            $known[$key] = $this->cascade->declarationsAtViewport($element, null, $rules, $matches, $width, inlineOverride: SourceDeclarations::parse($cache->attribute($element, 'style') ?? ''));
+            $known[$key] = $this->cascade->declarationsAtViewport($element, null, $rules, static fn(string $selector): bool => true, $width, inlineOverride: SourceDeclarations::parse($style));
             $this->declarations[$element] = $known;
         }
         return array($key, $known[$key]);
