@@ -17,9 +17,11 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 
 $failures = 0;
 $assert = static function (bool $condition, string $message) use (&$failures): void {
@@ -95,7 +97,51 @@ $assert('{display:none}' === $itemRules('@media(max-width:600px){.third{display:
 $assert('{display:none} {display:flex}' === $itemRules('.third{display:none}@media(max-width:600px){.third{display:block}}', $links), 'the item of a phone-only link leaves no gap on a desktop, and comes back on phones');
 $assert('' === $itemRules('.third{display:none}', '<ul><li><a href="#one">One</a></li><li><a href="#two">Two</a></li><li><a class="third" href="#three">Three</a></li></ul>'), 'an item the source has of its own stays');
 
-if ( $failures > 0 ) {
-    exit(1);
+require dirname(__DIR__) . '/contract/box-tree-evidence-fixture.php';
+$fixture = require dirname(__DIR__) . '/fixtures/navigation-capture-breakpoint.php';
+$direct = '<a data-node="a" href="#one">One</a><a data-node="b" href="#two">Two</a><a data-node="c" href="#three">Three</a>';
+$list = '<ul data-node="l" class="entries"><li data-node="i"><a href="#one">One</a></li><li><a href="#two">Two</a></li><li><a href="#three">Three</a></li></ul>';
+$media = '@media (max-width:600px)';
+$cases = array(
+    'always available' => array('<header><nav data-node="n">' . $direct . '</nav></header>', 'nav{display:flex;align-items:flex-end;gap:21px}' . $media . '{nav > a:nth-child(2){display:none}}', array(
+        array('nav', array(0), array(), array('n')), array('nav > a:nth-child(2)', array(1, 0), array($media), array('b')),
+    ), 'never', '.wp-block-navigation-item'),
+    'native opener' => array('<header><button type="button" class="switch" aria-label="Menu" aria-controls="panel" aria-expanded="false">☰</button><nav data-node="n" id="panel">' . $list . '</nav></header>', '.switch{display:none}.entries{display:flex}' . $media . '{.switch{display:block}#panel{display:none}#panel.open{display:block}.entries > li:first-child{display:none}}', array(
+        array('#panel', array(2, 1), array($media), array('n')), array('.entries > li:first-child', array(2, 3), array($media), array('i')),
+    ), 'mobile', '.wp-block-navigation-item'),
+    'links elsewhere' => array('<header><nav data-node="n">' . $list . '</nav></header><footer><nav class="alternate">' . str_replace(array('data-node="a"', 'data-node="b"', 'data-node="c"'), array('data-node="fa"', 'data-node="fb"', 'data-node="fc"'), $direct) . '</nav></footer>', '.entries{display:flex}.alternate{display:none}' . $media . '{nav > .entries{display:none}footer .alternate{display:flex}}', array(
+        array('nav > .entries', array(2, 0), array($media), array('l')),
+    ), 'never', 'blocks-engine-navigation-list-box-'),
+);
+$browser = array();
+foreach ($cases as $name => [$menu, $sheet, $matches, $overlay, $target]) {
+    foreach (array(false, true) as $captured) {
+        $artifact = $fixture($menu, $sheet, $matches, $captured);
+        if ($captured) {
+            $source = $artifact['files']['index.html'];
+            $tree = json_decode($artifact['files']['box-tree/index.json'], true, 512, JSON_THROW_ON_ERROR);
+            [$projected] = RuleMatchSelectorCompilation::apply($source, array('box_tree' => $tree));
+            $assert($source === $projected, $name . ': box rules keep their authored selectors before navigation lowering');
+        }
+        $compiled = (new ArtifactCompiler())->compile($artifact)->toArray();
+        $markup = $compiled['serialized_blocks'] ?? '';
+        $styles = implode("\n", array_column($compiled['assets'] ?? array(), 'content'));
+        $label = $name . ($captured ? ' (capture)' : ' (files)');
+        $assert(str_contains($markup, '"overlayMenu":"' . $overlay . '"'), $label . ': navigation mode');
+        $rule = false;
+        (new CssStylesheetTransformer())->visitStyleRules($styles, static function (string $selector, string $body, array $conditions) use ($media, $target, &$rule): void {
+            if (in_array(str_replace(' ', '', $media), array_map(static fn(string $condition): string => str_replace(' ', '', $condition), $conditions), true)
+                && str_contains($selector, $target) && str_contains($body, 'display:none')) $rule = true;
+        });
+        $assert($rule, $label . ': breakpoint reaches ' . $target);
+        if ('always available' === $name) $browser[] = array('css' => $styles, 'markup' => $markup, 'source' => $artifact['files']['index.html']);
+    }
 }
-echo 'navigation-item-breakpoint-display: passed' . PHP_EOL;
+if ( in_array('--json', $argv ?? array(), true) ) {
+    // Also return the failing render so the browser can report its geometry.
+    echo json_encode($browser, JSON_THROW_ON_ERROR);
+} elseif ( $failures > 0 ) {
+    exit(1);
+} else {
+    echo 'navigation-item-breakpoint-display: passed' . PHP_EOL;
+}
