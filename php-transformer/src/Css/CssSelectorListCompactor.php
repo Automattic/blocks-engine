@@ -584,6 +584,12 @@ final class CssSelectorListCompactor
     public static function coveringForms(string $arm): array
     {
         $arm = trim($arm);
+        return CssRuleTreeCache::memo('covering-forms', $arm, static fn (): array => self::readCoveringForms($arm));
+    }
+
+    /** @return list<string> */
+    private static function readCoveringForms(string $arm): array
+    {
         $canonical = self::canonicalArm($arm);
         if ( null === $canonical ) {
             return array();
@@ -668,7 +674,9 @@ final class CssSelectorListCompactor
                     continue;
                 }
             }
-            $out .= $char;
+            $run = 1 + strcspn($arm, '[(:', $i + 1);
+            $out .= substr($arm, $i, $run);
+            $i += $run - 1;
         }
         return $out;
     }
@@ -711,7 +719,9 @@ final class CssSelectorListCompactor
             if ( '*' === $char && isset($arm[ $i + 1 ]) && false !== strpos('.#:[', $arm[ $i + 1 ]) ) {
                 continue;
             }
-            $out .= $char;
+            $run = 1 + strcspn($arm, " \t\n\r\f>+~[(*", $i + 1);
+            $out .= substr($arm, $i, $run);
+            $i += $run - 1;
         }
         return null === $combinator ? $out : null;
     }
