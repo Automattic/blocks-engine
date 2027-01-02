@@ -2893,6 +2893,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         foreach ($button->attributes as $attribute) {
             $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
         }
+        unset($attributes[EngineMarker::WRAPPED_NATIVE_DIALOG_TRIGGER]);
         if (!isset($attributes['type'])) $attributes['type'] = 'submit';
         // The published box keeps the button's look. Without a name, a tab
         // stop or anything it does, it must not offer itself as a control.

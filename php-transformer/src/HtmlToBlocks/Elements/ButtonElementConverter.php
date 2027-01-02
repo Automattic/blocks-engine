@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /** Converts buttons through search, image-carrier, and generic precedence. */
@@ -40,9 +41,22 @@ final class ButtonElementConverter implements ElementConverter
             return ConversionOutcome::unhandled();
         }
 
-        // Bound dialog controls retain their native tree and source geometry,
-        // even when an adjacent search form would otherwise replace them.
-        if ( SourceDom::isBoundCapturedDialogTrigger($element) && ( $element->hasAttribute(CaptureEvidence::DIALOG_TRIGGER_STATE) || '' === trim($element->textContent) ) ) {
+        $boundDialog = SourceDom::isBoundCapturedDialogTrigger($element);
+        $wrappedDialog = $boundDialog && $element->hasAttribute(EngineMarker::WRAPPED_NATIVE_DIALOG_TRIGGER);
+        if ( $wrappedDialog && $this->hasEditableDialogTriggerContent($element) ) {
+            // The projected binding belongs to the kept button, not to an
+            // opaque contentParts copy of its editable images and text.
+            $container = $this->context->convertButtonWrapperGroup($element, $fallbacks);
+            if ( null !== $container ) return ConversionOutcome::handled($container);
+        }
+
+        // Controls with a separate accessible name, icon-only controls, and
+        // stateful controls need their native face. Ordinary labels can keep
+        // their usual Button block, which carries the dialog target.
+        $needsNativeDialogControl = $element->hasAttribute(CaptureEvidence::DIALOG_TRIGGER_STATE)
+            || '' === trim($element->textContent)
+            || ( $wrappedDialog && '' !== trim($element->getAttribute('aria-label')) );
+        if ( $boundDialog && $needsNativeDialogControl ) {
             return ConversionOutcome::handled($this->context->runtimeButton($element));
         }
 
@@ -84,7 +98,7 @@ final class ButtonElementConverter implements ElementConverter
             if ( null !== $container ) return ConversionOutcome::handled($container);
         }
 
-        if ( $this->context->isRuntimeDomTarget($element) && ( array() !== AuthoredButtonBlockGenerator::sourceSafeAttributes($element) || ! $this->sourceElementClassifier->isRichTextButtonLabel($element) ) ) {
+        if ( ! $wrappedDialog && $this->context->isRuntimeDomTarget($element) && ( array() !== AuthoredButtonBlockGenerator::sourceSafeAttributes($element) || ! $this->sourceElementClassifier->isRichTextButtonLabel($element) ) ) {
             $runtimeButton = $this->context->runtimeButton($element);
             if ( null !== $runtimeButton ) {
                 return ConversionOutcome::handled($runtimeButton);
@@ -138,6 +152,13 @@ final class ButtonElementConverter implements ElementConverter
         // Decide before pattern recognition projects author selectors onto
         // core/button's synthetic wrapper and link.
         return ConversionOutcome::handled($this->createBlock->percentageSizedFormButton($element) ?? $this->context->convertButton($element));
+    }
+
+    private function hasEditableDialogTriggerContent(DOMElement $button): bool
+    {
+        return 0 < $button->getElementsByTagName('img')->length
+            || $this->sourceElementClassifier->hasBlockLevelDescendant($button)
+            || $this->hasPaintedInnerBox($button);
     }
 
     /**
