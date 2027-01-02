@@ -75,7 +75,9 @@ if ( isset($tall['metadata']['blocksEngineNavigationAnchor']['className'])
     || ! str_contains($tall['className'] ?? '', 'items-center') ) {
     throw new RuntimeException('Keep a link height on the item that centers the text.');
 }
-$whole = $centered('.menu a{padding:7px 12px;min-height:48px;display:inline-flex;align-items:center}');
-if ( ! str_starts_with($whole['metadata']['blocksEngineNavigationAnchor']['className'] ?? '', BoxTree::RULE_MATCH_CLASS_PREFIX) ) {
-    throw new RuntimeException('A rule that owns both the height and the centering still moves to the link.');
+foreach (array('min-height:48px;display:inline-flex;align-items:center', 'outline:2px solid blue', 'outline-color:blue;outline-offset:2px') as $declarations) {
+    $attrs = $centered('.menu a{padding:7px 12px;' . $declarations . '}');
+    if (!str_starts_with($attrs['metadata']['blocksEngineNavigationAnchor']['className'] ?? '', BoxTree::RULE_MATCH_CLASS_PREFIX)) {
+        throw new RuntimeException('Keep captured link padding with its own presentation: ' . $declarations);
+    }
 }
