@@ -860,7 +860,8 @@ foreach (array(
 }
 
 // 26. What the boxes hold is asked about the rules the fold can reach. Rules
-//     that name neither box are not looked up there.
+//     that name neither box are not looked up there, and the second run, for
+//     a dynamic state, matches only the rules naming one.
 $foldReads = static function (int $items, string $wrapperAttrs, string $css, string $metric) use ($folded): int {
     $html = '<html><body><main><p>Intro</p><div class="col"' . $wrapperAttrs . ' data-blocks-engine-node-id="w"><div class="inner" data-blocks-engine-node-id="c">'
         . str_repeat('<p>Text</p>', $items) . '</div></div></main></body></html>';
@@ -876,6 +877,7 @@ $foldReads = static function (int $items, string $wrapperAttrs, string $css, str
 };
 foreach (array(
     'rules out of reach' => array('', '.col{margin:0}.col .inner{padding:1px}.far p{color:navy}.inner:hover{color:navy}', 'style_rule_candidate_cache', 0),
+    'rules without a state, asked again for one' => array(' data-tone="1"', '.col{margin:0}.col .inner{padding:1px}[data-tone="1"] p{color:navy}.inner:hover{color:navy}', 'selector_match_cache', 1),
 ) as $case => [$attrs, $css, $metric, $perElement]) {
     $short = $foldReads(4, $attrs, $css, $metric);
     $long = $foldReads(44, $attrs, $css, $metric);

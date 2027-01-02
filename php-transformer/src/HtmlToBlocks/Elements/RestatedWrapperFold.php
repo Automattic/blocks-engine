@@ -809,7 +809,7 @@ final class RestatedWrapperFold
         // While they keep accepting, reading them first only repeats work. Two
         // boxes with an id each are mostly the page's outermost, told apart by
         // what they declare: that is asked before all they hold is read.
-        $stateful = null === $only && ! $this->stateSatisfied && array() === $variants;
+        $stateful = null === $only && ! $this->stateSatisfied;
         if (null === $only && ! $stateful && ! isset($projectedAttributes['id']) && array() !== $this->refusingRules && $this->refusingRuleAcceptances < self::MAX_REFUSING_RULE_ACCEPTANCES) {
             $stateRead = $this->stateRead;
             $refused = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $collapsed, $rulesCompiled, $linkRestated, $this->refusingRules, $movedTag);
@@ -880,6 +880,8 @@ final class RestatedWrapperFold
         if ($stateful) {
             $this->only = $this->statefulRules();
             $tokenEntries = array_intersect_key($tokenEntries, $this->only);
+            $this->variants = $variants = array_intersect_key($variants, $this->only);
+            $projectedKeys = array_intersect_key($projectedKeys, $this->only);
             $tokenIndex = $this->subjectIndex($tokenEntries);
             $wrapperRules = array_intersect_key($wrapperRules, $this->only);
             $childBefore = array_intersect_key($childBefore, $this->only);
