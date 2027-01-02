@@ -867,7 +867,7 @@ final class AuthorViewportDeclarations
         $this->holdingByViewport = array();
         $this->declaring = array();
         foreach ( $styleRules as $rule ) {
-            $selectors = array( '' => array() );
+            $selectors = array();
             foreach ( ArrayField::array($rule, 'selectors') as $record ) {
                 $selector = (string) ( $record['selector'] ?? '' );
                 // Interaction states and generated content are not the
@@ -881,14 +881,17 @@ final class AuthorViewportDeclarations
                     // competitors carry the same pseudo-element, so the host's
                     // specificity orders them the same.
                     $host = \Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::pseudoElementHost($selector);
-                    if ( null !== $host && ! StyleResolver::selectorCarriesPseudoState($host['selector']) ) {
+                    if ( null !== $host && self::canMatch($host['parsed']) && ! StyleResolver::selectorCarriesPseudoState($host['selector']) ) {
                         $selectors[ strtolower(ltrim($host['suffix'], ':')) ][] = $host['selector'];
                         $this->parsedBySelector[ $host['selector'] ] ??= $host['parsed'];
                     }
                     continue;
                 }
-                $selectors[''][] = $selector;
-                $this->parsedBySelector[ $selector ] ??= ArrayField::array($record, 'parsed');
+                $parsed = ArrayField::array($record, 'parsed');
+                if ( self::canMatch($parsed) ) {
+                    $selectors[''][] = $selector;
+                    $this->parsedBySelector[ $selector ] ??= $parsed;
+                }
             }
             // The author analysis keeps at-rule preludes verbatim, so a
             // comment written before `@media` travels with the condition
@@ -913,6 +916,17 @@ final class AuthorViewportDeclarations
                 ) );
             }
         }
+    }
+
+    /**
+     * Whether the matcher can read the selector. One it cannot would stand in
+     * every element's candidates, and match none.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private static function canMatch(array $parsed): bool
+    {
+        return ( $parsed['supported'] ?? false ) && null === ( $parsed['pseudo_state_suffix_span'] ?? null );
     }
 
     /**
