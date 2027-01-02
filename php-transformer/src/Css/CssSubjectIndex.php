@@ -6,6 +6,11 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+
 /** Context-free rightmost-compound prefilter; candidates still need selector matching. */
 final class CssSubjectIndex
 {
@@ -40,19 +45,26 @@ final class CssSubjectIndex
     {
         $index = array('universal' => array(), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array(), 'total' => count($rules));
         foreach ($rules as $order => $rule) {
-            $buckets = array();
-            foreach ($parsedSelectors($rule) as $parsed) {
-                foreach (self::buckets($parsed, false, $attributeValues) as $bucket) {
-                    if ('universal' === $bucket[0]) {
-                        $buckets = array(array('universal', ''));
-                        break 2;
-                    }
-                    $buckets[$bucket[0] . "\0" . $bucket[1]] = $bucket;
-                }
-            }
-            self::insert($index, array() === $buckets ? array(array('universal', '')) : array_values($buckets), array('order' => (int) $order, 'rule' => $rule));
+            self::insert($index, self::listBuckets($parsedSelectors($rule), $attributeValues), array('order' => (int) $order, 'rule' => $rule));
         }
         return $index;
+    }
+    /**
+     * The subject keys {@see buildForSelectorLists()} files a selector list under.
+     *
+     * @param list<array<string, mixed>> $selectors The list's parsed selectors.
+     * @return list<array{0:string,1:string}>
+     */
+    public static function listBuckets(array $selectors, bool $attributeValues = false): array
+    {
+        $buckets = array();
+        foreach ($selectors as $parsed) {
+            foreach (self::buckets($parsed, false, $attributeValues) as $bucket) {
+                if ('universal' === $bucket[0]) return array(array('universal', ''));
+                $buckets[$bucket[0] . "\0" . $bucket[1]] = $bucket;
+            }
+        }
+        return array() === $buckets ? array(array('universal', '')) : array_values($buckets);
     }
     /** Files one entry under every subject key; entries() returns it once. */
     public static function insert(array &$index, array $buckets, array $entry): void
@@ -181,6 +193,11 @@ final class CssSubjectIndex
         }
         // One integer per entry sorts without a callback. Entries of one index
         // either all carry a sequence or none do; a mix keeps the full compare.
+        if (array() === array_column($candidates, 'sequence')) {
+            $unique = array_column($candidates, null, 'order');
+            ksort($unique, SORT_NUMERIC);
+            return $unique;
+        }
         $unique = array();
         $sequenced = isset($candidates[0]['sequence']);
         foreach ($candidates as $candidate) {

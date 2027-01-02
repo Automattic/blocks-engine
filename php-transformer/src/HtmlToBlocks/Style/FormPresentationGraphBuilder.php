@@ -25,6 +25,15 @@ use DOMDocument;
 use DOMElement;
 use InvalidArgumentException;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_bool;
+use function is_int;
+use function is_string;
+use function strlen;
+
 /** Emits bounded presentation facts for provider-materialized form controls. */
 final class FormPresentationGraphBuilder
 {
@@ -188,6 +197,8 @@ final class FormPresentationGraphBuilder
         // Whether a text area shows a resize handle.
         'resize', ...self::SMOOTHING_PROPERTIES,
     );
+    /** Shorthands read as their longhands, whether or not the shorthand itself is reported. */
+    private const EXPANDED_SHORTHANDS = array('flex' => true, 'flex-flow' => true, 'border-top' => true, 'border-right' => true, 'border-bottom' => true, 'border-left' => true);
     /** Side shorthands read from the source and reported as their longhands. */
     private const BORDER_SIDES = array('border-top', 'border-right', 'border-bottom', 'border-left');
     /** Row distribution facts only; element presentation keeps the shared vocabulary. */
@@ -3278,18 +3289,20 @@ final class FormPresentationGraphBuilder
             $rules[] = array( 'inline' => true, 'selector' => '[style]', 'declarations' => CssRuleAnalyzer::declarations($inline, array_merge($allowed, self::BORDER_SIDES)), 'condition' => null, 'path' => 'inline-style', 'hash' => hash('sha256', $inline), 'order' => PHP_INT_MAX, 'specificity' => 10000 );
         }
         $base = array(); $conditional = array(); $matched = 0;
+        $allowed = array_fill_keys($allowed, true);
         foreach ( $rules as $rule ) {
             $match = ! empty($rule['inline']) ? array( 'supported' => true, 'matches' => true ) : $this->matchCache->matches($element, $rule['selector'], $rule['parsed_selector']);
             if ( ! $match['supported'] ) { $this->stylesheetDiagnostics[self::UNSUPPORTED_SELECTOR . $rule['selector']] = true; continue; }
             if ( ! $match['matches'] ) continue;
             if ( $matched++ >= self::MAX_RULES_PER_ROLE ) { $this->truncated = true; $this->diagnostics[] = 'rules_per_role_limit'; break; }
             foreach ( $rule['declarations'] as $declarationOrder => $declaration ) {
+                if ( ! isset($allowed[$declaration['name']]) && ! isset(self::EXPANDED_SHORTHANDS[$declaration['name']]) ) continue;
                 $declarations = $expandFlex && 'flex' === $declaration['name'] ? $this->flexLonghands($declaration['value'])
                     : (in_array($declaration['name'], self::BORDER_SIDES, true) ? $this->borderSideLonghands($declaration['name'], $declaration['value']) : $this->flexFlowLonghands($declaration));
                 foreach ( $declarations as $name => $value ) {
-                    if ( ! in_array($name, $allowed, true) ) continue;
-                    $important = 1 === preg_match('/\s*!important\s*$/i', $value);
-                    $resolved = preg_replace('/\s*!important\s*$/i', '', $value) ?? $value;
+                    if ( ! isset($allowed[$name]) ) continue;
+                    $important = str_contains($value, '!') && 1 === preg_match('/\s*!important\s*$/i', $value);
+                    $resolved = $important ? preg_replace('/\s*!important\s*$/i', '', $value) ?? $value : $value;
                     $fact = array( 'value' => $resolved, 'path' => $rule['path'], 'hash' => $rule['hash'], 'selector' => $rule['selector'], 'order' => $rule['order'], 'declaration_order' => $declarationOrder, 'specificity' => $rule['specificity'], 'important' => $important, 'layer' => $rule['layer'] ?? null );
                     $encoded = null === $rule['condition'] ? null : json_encode($rule['condition']);
                     if ( null === $encoded ) $target =& $base; else { $conditional[$encoded] ??= array(); $target =& $conditional[$encoded]; }

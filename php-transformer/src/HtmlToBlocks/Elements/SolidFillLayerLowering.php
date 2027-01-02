@@ -49,11 +49,12 @@ final class SolidFillLayerLowering
     {
         if (! $this->evidence->hasEvidence()) return 0;
         $folds = array();
+        $references = self::references($root);
         foreach ($root->getElementsByTagName('*') as $fill) {
             if (! $fill instanceof DOMElement) continue;
             $layer = $fill->parentNode;
             if (! $layer instanceof DOMElement) continue;
-            $color = $this->fillColor($layer, $fill);
+            $color = $this->fillColor($layer, $fill, $references);
             if (null !== $color) $folds[] = array($layer, $fill, $color);
         }
         $folded = 0;
@@ -66,7 +67,8 @@ final class SolidFillLayerLowering
         return $folded;
     }
 
-    private function fillColor(DOMElement $layer, DOMElement $fill): ?string
+    /** @param array<string, list<DOMElement>> $references */
+    private function fillColor(DOMElement $layer, DOMElement $fill, array $references): ?string
     {
         if (! in_array(strtolower($layer->tagName), self::TAGS, true) || ! in_array(strtolower($fill->tagName), self::TAGS, true)) return null;
         foreach ($layer->childNodes as $child) {
@@ -83,7 +85,7 @@ final class SolidFillLayerLowering
         }
         $color = $this->evidence->solidFillColor($layer, $fill);
         if (null === $color) return null;
-        if ($this->runtimeIslands->isRuntimeDomTarget($fill) || $this->referenced($fill)) return null;
+        if ($this->runtimeIslands->isRuntimeDomTarget($fill) || $this->referenced($fill, $references)) return null;
         if (array() !== $this->styles->matchingRules($fill, 'state-families')) return null;
         foreach (self::STATES as $state) {
             if (null !== $this->styleResolver->statePaintValue($fill, $state, 'background-color')) return null;
@@ -202,22 +204,38 @@ final class SolidFillLayerLowering
         return $compounds;
     }
 
-    /** Whether a link, label, ARIA relation or page script names the fill by its id. */
-    public function referenced(DOMElement $fill): bool
+    /**
+     * Whether a link, label, ARIA relation or page script names the fill by its id.
+     *
+     * @param array<string, list<DOMElement>> $references {@see references()}
+     */
+    public function referenced(DOMElement $fill, array $references): bool
     {
         $id = trim($fill->getAttribute('id'));
         if ('' === $id) return false;
         if (str_contains($this->evidence->sourceScriptText(), $id)) return true;
-        $document = $fill->ownerDocument;
-        if (null === $document) return true;
-        foreach ($document->getElementsByTagName('*') as $element) {
-            if ($element->isSameNode($fill)) continue;
-            $href = SourceDom::attr($element, 'href');
-            if (false !== ($hash = strpos($href, '#')) && rawurldecode(substr($href, $hash + 1)) === $id) return true;
-            foreach (array('for', 'aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns', 'aria-activedescendant', 'list', 'form', 'headers', 'popovertarget', 'commandfor') as $attribute) {
-                if (in_array($id, SourceDom::tokens(SourceDom::attr($element, $attribute)), true)) return true;
-            }
+        foreach ($references[$id] ?? array() as $element) {
+            if (! $element->isSameNode($fill)) return true;
         }
         return false;
+    }
+
+    /**
+     * The elements of the root's document that name another by id, per id they name.
+     *
+     * @return array<string, list<DOMElement>>
+     */
+    public static function references(DOMElement $root): array
+    {
+        $references = array();
+        foreach ($root->ownerDocument?->getElementsByTagName('*') ?? array() as $element) {
+            $href = $element->getAttribute('href');
+            if (false !== ($hash = strpos($href, '#'))) $references[rawurldecode(substr($href, $hash + 1))][] = $element;
+            foreach (array('for', 'aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns', 'aria-activedescendant', 'list', 'form', 'headers', 'popovertarget', 'commandfor') as $attribute) {
+                if (! $element->hasAttribute($attribute)) continue;
+                foreach (SourceDom::tokens($element->getAttribute($attribute)) as $id) $references[$id][] = $element;
+            }
+        }
+        return $references;
     }
 }

@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
+use function is_array;
+
 /** Shared author-origin declaration precedence. */
 final class DeclarationCascade
 {
@@ -21,7 +23,9 @@ final class DeclarationCascade
         $left = $candidate['specificity'];
         $right = $current['specificity'];
         $specificity = 0;
-        if (is_array($left) && is_array($right)) {
+        if ($left === $right) {
+            // Most rivals come from rules of equal weight.
+        } elseif (is_array($left) && is_array($right)) {
             foreach (array(0, 1, 2) as $index) {
                 $specificity = ($left[$index] ?? 0) <=> ($right[$index] ?? 0);
                 if (0 !== $specificity) break;

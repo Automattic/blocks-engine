@@ -6,6 +6,13 @@ namespace Automattic\BlocksEngine\PhpTransformer\Contract;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use DOMElement;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_int;
+use function is_string;
+
 /** Shared producer contract. Evidence is observational, never a conversion directive. */
 final class BoxTree
 {

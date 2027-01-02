@@ -9,6 +9,12 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Closure;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /**
  * Final identity of generated control classes, after all support families have
  * contributed their rules. Source-selector markers are provisional bindings,
@@ -38,6 +44,8 @@ final class DeclarationAddressedClasses
         // Sheets restate the same arm for other declarations, conditions and
         // surfaces, and an arm can list many carriers: derive each arm once.
         $surfaces = array();
+        /** @var array<string, list<string>> $arms The arms of each selector list, which sheets repeat too. */
+        $arms = array();
         // Peers in one list share their record text; hold each text once.
         $texts = array();
         $transformer = new CssStylesheetTransformer();
@@ -48,15 +56,18 @@ final class DeclarationAddressedClasses
                 (string) ($stylesheet['media'] ?? ''),
                 (string) ($stylesheet['type'] ?? ''),
             );
-            $transformer->visitStyleRules((string) $stylesheet['content'], static function (string $selector, string $body, array $parents) use (&$records, &$surfaces, &$texts, $context): void {
-                // Only a rule naming a provisional identity contributes one.
-                if (!str_contains($selector, 'blocks-engine-')) return;
+            $transformer->visitStyleRules((string) $stylesheet['content'], static function (string $selector, string $body, array $parents) use (&$records, &$surfaces, &$arms, &$texts, $context): void {
+                // Only a rule naming a provisional identity contributes one. The
+                // capture's own attributes start with the same words.
+                if (!str_contains($selector, 'blocks-engine-') || 1 !== preg_match(self::PATTERN, $selector)) return;
                 $declarations = self::declarations($body);
                 // Expand cascade-equivalent marker alternatives only for identity;
                 // published selectors and their specificity remain untouched.
-                $selector = CssSelectorListCompactor::expand($selector);
-                foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $arm) {
-                    $arm = trim($arm);
+                if (!isset($arms[$selector])) {
+                    $expanded = CssSelectorListCompactor::expand($selector);
+                    $arms[$selector] = array_map('trim', CssStylesheetTransformer::splitSelectorList($expanded) ?? array($expanded));
+                }
+                foreach ($arms[$selector] as $arm) {
                     foreach ($surfaces[$arm] ??= self::surfaces($arm, $texts) as $marker => $surface) {
                         $record = json_encode(array($context, $parents, $surface, $declarations), JSON_THROW_ON_ERROR);
                         $records[$marker][] = $texts[$record] ??= $record;

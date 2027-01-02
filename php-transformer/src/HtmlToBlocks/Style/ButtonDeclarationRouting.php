@@ -11,6 +11,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonStyleResolver;
 use DOMElement;
 
+use function count;
+use function in_array;
+
 /**
  * Routes a lowered button's authored declarations between the core/button
  * wrapper and its painted link.

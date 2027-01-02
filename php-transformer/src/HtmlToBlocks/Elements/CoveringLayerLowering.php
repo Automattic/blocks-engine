@@ -60,11 +60,12 @@ final class CoveringLayerLowering
     {
         if (! $this->evidence->hasEvidence()) return 0;
         $folds = array();
+        $references = SolidFillLayerLowering::references($root);
         foreach ($root->getElementsByTagName('*') as $box) {
             if (! $box instanceof DOMElement || ! in_array(strtolower($box->tagName), self::BOX_TAGS, true)) continue;
             $layer = $box->firstElementChild;
             if (null === $layer || null === $layer->nextElementSibling || ! self::isEmptyLayer($layer)) continue;
-            $color = $this->color($box, $layer);
+            $color = $this->color($box, $layer, $references);
             if (null !== $color) $folds[] = array($box, $layer, $color);
         }
         if (array() === $folds) return 0;
@@ -98,13 +99,14 @@ final class CoveringLayerLowering
         return true;
     }
 
-    private function color(DOMElement $box, DOMElement $layer): ?string
+    /** @param array<string, list<DOMElement>> $references */
+    private function color(DOMElement $box, DOMElement $layer, array $references): ?string
     {
         $color = $this->evidence->coveringLayerColor($box, $layer);
         if (null === $color || ! $this->boxTakesColor($box)) return null;
         $parts = array($layer, ...SourceDom::descendantElements($layer));
         foreach ($parts as $part) {
-            if ($this->runtimeIslands->isRuntimeDomTarget($part) || $this->fills->referenced($part) || ! $this->paintIsSettled($part)) return null;
+            if ($this->runtimeIslands->isRuntimeDomTarget($part) || $this->fills->referenced($part, $references) || ! $this->paintIsSettled($part)) return null;
         }
         if (! $this->coversAtEveryWidth($box, $layer)) return null;
         foreach (SourceDom::descendantElements($box) as $element) {

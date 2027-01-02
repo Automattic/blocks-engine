@@ -5,6 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 
+use function count;
+use function in_array;
+use function strlen;
+
 /** Native image leaves and the placement facts whose reference box stays there. */
 final class NativeImageLeafPresentation
 {

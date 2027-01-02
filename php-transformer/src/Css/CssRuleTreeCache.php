@@ -3,6 +3,11 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
+use function count;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /** Shared author trees and bounded flat syntax memos live with the compiler. */
 final class CssRuleTreeCache
 {

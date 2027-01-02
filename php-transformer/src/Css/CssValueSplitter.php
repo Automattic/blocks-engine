@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
+use function in_array;
+use function strlen;
+
 /**
  * Syntax-aware splitting for CSS declaration lists and values.
  *

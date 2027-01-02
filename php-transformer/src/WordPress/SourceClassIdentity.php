@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPress;
 
+use function in_array;
+
 /** Authored identities distinct from classes WordPress generates at runtime. */
 final class SourceClassIdentity
 {

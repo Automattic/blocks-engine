@@ -1191,8 +1191,12 @@ final class TypographyResolver implements TypographyPresentation
      */
     public function authorFontFaceFamilies(): array
     {
+        $css = $this->session->sourceStyleResolutionState()->formLayoutCss();
+        if ( $css === $this->fontFaceSource ) {
+            return $this->fontFaceFamilies;
+        }
         $families = array();
-        if ( preg_match_all('/@font-face\s*\{[^{}]*?font-family\s*:\s*([^;{}]+)/i', $this->session->sourceStyleResolutionState()->formLayoutCss(), $matches) ) {
+        if ( preg_match_all('/@font-face\s*\{[^{}]*?font-family\s*:\s*([^;{}]+)/i', $css, $matches) ) {
             foreach ( $matches[1] as $family ) {
                 $family = strtolower(CssFontFamily::name(preg_replace('/\s*!\s*important\s*$/i', '', $family) ?? ''));
                 if ( '' !== $family ) {
@@ -1200,9 +1204,16 @@ final class TypographyResolver implements TypographyPresentation
                 }
             }
         }
+        $this->fontFaceSource = $css;
 
-        return $families;
+        return $this->fontFaceFamilies = $families;
     }
+
+    /** The stylesheet {@see self::$fontFaceFamilies} were read from. */
+    private ?string $fontFaceSource = null;
+
+    /** @var array<string, true> */
+    private array $fontFaceFamilies = array();
 
     /** Evidence of generated text painted with a captured webfont, not a vendor class convention. */
     public function hasBeforeFontGlyph(DOMElement $element): bool
