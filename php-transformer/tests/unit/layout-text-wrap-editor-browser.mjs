@@ -1,21 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { wordpressBrowserRoot } from '../fixtures/wordpress-browser-root.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../../tools/visual-parity/node_modules/playwright/index.mjs');
-let wordpress = process.env.WORDPRESS_ROOT || path.join(process.env.RUNNER_TEMP || '.', 'wordpress');
-if (!process.env.WORDPRESS_ROOT && !existsSync(path.join(wordpress, 'wp-includes/assets/script-loader-packages.php'))) {
-    // The Cook gate installs Playwright but does not provision WordPress core.
-    const work = mkdtempSync(path.join(tmpdir(), 'layout-wrap-wordpress-'));
-    process.once('exit', () => rmSync(work, { recursive: true, force: true }));
-    const archive = path.join(work, 'wordpress.tar.gz');
-    execFileSync('curl', ['-fsSL', '--max-time', '120', '-o', archive, 'https://wordpress.org/wordpress-7.0.4.tar.gz']);
-    execFileSync('tar', ['-xzf', archive, '-C', work]);
-    wordpress = path.join(work, 'wordpress');
-}
+const wordpress = wordpressBrowserRoot();
 const root = fileURLToPath(new URL('../..', import.meta.url));
 // Gutenberg's list-item RichText wrapper becomes the only occupied grid
 // track unless the authored items are represented by separate blocks.

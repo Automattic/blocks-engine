@@ -99,4 +99,4 @@ image-height-clamp-intrinsic-width
 image-inline-viewport-height
 accordion-presentation
 accordion-open-state
-tests/unit/layout-text-wrap-editor-browser.mjs
+layout-text-wrap-editor

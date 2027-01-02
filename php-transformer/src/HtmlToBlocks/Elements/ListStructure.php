@@ -224,6 +224,7 @@ final class ListStructure
 
     public function listContainsStructuralItemContent(DOMElement $list): bool
     {
+        $inlineItems = array();
         foreach ( $this->listMemberElements($list) as $child ) {
             if ( ! $child instanceof DOMElement || 'li' !== strtolower($child->tagName) ) {
                 // A source that puts content directly in a list still renders
@@ -258,13 +259,8 @@ final class ListStructure
                 $content->removeChild($nestedList);
             }
 
-            // Core List Item wraps its editable text in one box in the canvas.
-            // Multiple element children that participate in the item's layout
-            // need separate block carriers rather than one RichText value. A
-            // text node is not a separate carrier: splitting it out would
-            // manufacture a paragraph and change the authored structure.
-            if ( null === $paragraph && $this->hasSeparateInlineLayoutItems($child) ) {
-                return true;
+            if ( null === $paragraph ) {
+                $inlineItems[] = $child;
             }
 
             $hasInlineImages = $this->flowsImagesWithText($child, $content);
@@ -280,6 +276,14 @@ final class ListStructure
                 if ( 'a' !== $tagName && 'br' !== $tagName && ! $this->sourceElementClassifier->isInlineContentElement($tagName) ) {
                     return true;
                 }
+            }
+        }
+
+        // Only inspect lists that would otherwise use Core List Item. Its
+        // editable wrapper collapses multiple layout items into one box.
+        foreach ( $inlineItems as $item ) {
+            if ( $this->hasSeparateInlineLayoutItems($item) ) {
+                return true;
             }
         }
 
