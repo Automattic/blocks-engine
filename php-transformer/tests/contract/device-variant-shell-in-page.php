@@ -78,7 +78,7 @@ foreach ($rows as $name => [$chrome, $everywhere, $authorCss, $script, $tag]) {
         // Custom properties have no block attribute: a rule on a class of the group states them.
         if (str_contains($chrome, '--content-size')) {
             $carrier = 1 === preg_match('/\bblocks-engine-device-variant-properties-[a-f0-9]{12}\b/', $opening, $carried) ? $carried[0] : 'none';
-            $check(1 === preg_match('/\.' . $carrier . '\{[^}]*--padding:\s*undefinedpx;[^}]*--content-size:\s*940px/', $css), "#{$id} lost the custom properties of its style attribute.");
+            $check(1 === preg_match('/\.' . $carrier . ':not\((?:#be-i-0)+\)\{[^}]*--padding:\s*undefinedpx;[^}]*--content-size:\s*940px/', $css), "#{$id} lost the custom properties of its style attribute.");
         }
         $check(1 === preg_match('/' . preg_quote($gate . $class, '/') . '[^{}]*\{\s*display\s*:\s*none/', $css), "no visibility rule reaches .{$class}.");
     }

@@ -281,8 +281,9 @@ final class DeviceVariantGroups
     {
         if ('' === $properties) return $css;
         $class = '.' . self::CUSTOM_PROPERTIES_CLASS_PREFIX . substr(hash('sha256', $properties), 0, 12);
-        // The style attribute outranked the author's rules; the class three times does for theirs of up to two.
-        $css['after-author'] = (isset($css['after-author']) ? $css['after-author'] . "\n" : '') . $class . $class . $class . '{' . rtrim($properties, ';') . '}';
+        // The style attribute outranked every author rule but an important one, rules with ids too.
+        $outranks = str_repeat(':not(#be-i-0)', 4);
+        $css['after-author'] = (isset($css['after-author']) ? $css['after-author'] . "\n" : '') . $class . $outranks . '{' . rtrim($properties, ';') . '}';
         return $css;
     }
 
