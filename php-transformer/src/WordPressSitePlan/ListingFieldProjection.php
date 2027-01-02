@@ -239,9 +239,12 @@ PHP);
             $image = substr($source, $range['offset'], $range['length']);
             if ('image' !== PostBlocks::sourceBlockName($image)) continue;
             $selection = PostBlocks::sourceAttributes($image)['metadata']['blocksEngineImageSelection'] ?? array();
-            // A picture with its own sources needs its own markup. A plain
-            // responsive img can keep the featured block's existing box.
-            if (isset($selection['sources']) || empty($selection['src']) || empty($selection['srcset'])) return null;
+            // A picture needs its own markup, even without source children.
+            // A plain responsive img can keep the featured block's box.
+            if (isset($selection['picture']) || isset($selection['sources'])) return null;
+            $src = $selection['src'] ?? null;
+            $srcset = $selection['srcset'] ?? null;
+            if (!is_string($src) || '' === $src || !is_string($srcset) || '' === $srcset) return null;
             $selection = array_intersect_key($selection, array('src' => true, 'srcset' => true, 'sizes' => true));
             $markup = preg_replace_callback('/<!-- wp:post-featured-image \{.*?\} \/-->/s', static function (array $match) use ($key, $selection): string {
                 $attrs = PostBlocks::sourceAttributes($match[0]);

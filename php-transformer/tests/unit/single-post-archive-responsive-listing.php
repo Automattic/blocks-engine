@@ -132,4 +132,14 @@ if ($expected !== $render($html, array('attrs' => $attrs), $instance)
     throw new RuntimeException('Only the matching post may swap the image sources, without changing the native box or link.');
 }
 
+// Even without <source> children, a picture can carry its own layout.
+// Do not project just its img candidates onto the native thumbnail.
+$picture = str_replace(array('<img ', '></a>'), array('<picture class="crop-frame"><img ', '></picture></a>'), $mobileImage);
+$files['tag/bread/index.html'] = str_replace($mobileImage, $picture, $files['tag/bread/index.html']);
+$plan = (new WordPressSitePlan())->fromResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files)));
+$archive = array_column($plan['templates'], 'canonical_block_markup', 'slug')['tag-bread'] ?? '';
+if (!str_contains($archive, '<!-- wp:post-featured-image ') || str_contains($archive, 'blocksEngineListingImageSelection')) {
+    throw new RuntimeException('An authored picture must not be replayed as a plain img rendition on the featured image.');
+}
+
 echo "single-post-archive-responsive-listing: passed\n";
