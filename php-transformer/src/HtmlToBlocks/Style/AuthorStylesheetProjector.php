@@ -2505,7 +2505,7 @@ final class AuthorStylesheetProjector
     private function isButtonLinkLayoutProperty(string $property): bool
     {
         return 'display' === $property
-            || 'gap' === $property
+            || in_array($property, array( 'gap', 'row-gap', 'column-gap' ), true)
             || str_starts_with($property, 'flex-')
             || str_starts_with($property, 'align-')
             || str_starts_with($property, 'justify-')
