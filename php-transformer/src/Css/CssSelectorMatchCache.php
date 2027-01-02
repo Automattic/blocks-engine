@@ -323,7 +323,7 @@ final class CssSelectorMatchCache
      * Whether an element or one of its ancestors offers a token. Siblings ask
      * about the same parent, and a form asks for a page's every selector.
      *
-     * @var WeakMap<DOMElement, array<string, bool>>|null
+     * @var WeakMap<DOMElement, \ArrayObject<string, bool>>|null
      */
     private ?WeakMap $ancestorAnswers = null;
 
@@ -371,9 +371,9 @@ final class CssSelectorMatchCache
             $this->ancestorAnswerCount = count($asked);
         }
         foreach ( $asked as $node ) {
-            $answers = $this->ancestorAnswers[$node] ?? array();
-            $answers[$token] = $offers;
-            $this->ancestorAnswers[$node] = $answers;
+            // Held by an object, so an answer is added without copying the others.
+            $this->ancestorAnswers[$node] ??= new \ArrayObject();
+            $this->ancestorAnswers[$node][$token] = $offers;
         }
         return $offers;
     }
@@ -676,7 +676,8 @@ final class CssSelectorMatchCache
                 return self::RESULTS[1];
             }
         }
-        if ( isset($this->requiredAncestorTokens[$selectorId]) && ($inputs ?? $this)->lacksAncestorFor($element, $this->requiredAncestorTokens[$selectorId]) ) {
+        $ancestors = $this->requiredAncestorTokens[$selectorId] ?? null;
+        if ( null !== $ancestors && ($inputs ?? $this)->lacksAncestorFor($element, $ancestors) ) {
             ++$this->ancestorRejections;
             return self::RESULTS[1];
         }
@@ -687,8 +688,13 @@ final class CssSelectorMatchCache
         } elseif (null !== $inputs) {
             // Positional results must never enter the cross-document cache.
             return $inputs->matches($element, $selectorText, $selector, $accountForPseudoStateSuffix);
-        } else {
+        } elseif ($element !== $this->keyedElement) {
             $elementId = $this->matchElementId($element, $selectorId, $selector);
+        } elseif ($this->subjectOnlySelectors[$selectorId]) {
+            if (null !== $this->keyedSubjectId) ++$this->subjectMatchLookups;
+            $elementId = $this->keyedSubjectId ??= $this->matchElementId($element, $selectorId, $selector);
+        } else {
+            $elementId = $this->keyedPositionId ??= $this->matchElementId($element, $selectorId, $selector);
         }
         if ( isset($this->matchRows[$selectorId]) ) {
             $offset = ($elementId >> 2) - $this->matchRowBases[$selectorId];
@@ -888,6 +894,7 @@ final class CssSelectorMatchCache
     public function clear(): void
     {
         ++$this->revision;
+        $this->keyedElement = null;
         $this->subtreeKeys = new WeakMap();
         $this->childrenKeys = new WeakMap();
         $this->hasResults = array();
@@ -1175,6 +1182,7 @@ final class CssSelectorMatchCache
      */
     public function bindElementKey(DOMElement $element, string $key): void
     {
+        $this->keyedElement = null;
         $this->connectedElementKeys[$element] = $key;
     }
 
@@ -1190,23 +1198,48 @@ final class CssSelectorMatchCache
      */
     public function bindElementKeys(array $elements, string $prefix): void
     {
+        $this->keyedElement = null;
         $this->boundElements = $elements;
         $this->boundPrefix = $prefix;
         $this->boundIds = array();
         foreach ($elements as $id => $element) $this->boundIds[spl_object_id($element)] = $id;
     }
 
+    /**
+     * The element keyed last, when its key holds for this revision, with its
+     * key and match ids: callers ask about one element for a whole list of
+     * rules. A detached element is never kept here, as its key can change.
+     */
+    private ?DOMElement $keyedElement = null;
+
+    private string $keyedElementKey = '';
+
+    private ?int $keyedPositionId = null;
+
+    private ?int $keyedSubjectId = null;
+
+    private function keyed(DOMElement $element, string $key): string
+    {
+        $this->keyedElement = $element;
+        $this->keyedPositionId = $this->keyedSubjectId = null;
+        return $this->keyedElementKey = $key;
+    }
+
     /** Element identity within this cache revision, shared by per-element style memos. */
     public function elementKey(DOMElement $element): string
     {
+        if ( $element === $this->keyedElement ) {
+            ++$this->connectedElementKeyHits;
+            return $this->keyedElementKey;
+        }
         $bound = $this->boundIds[spl_object_id($element)] ?? null;
         if ( null !== $bound && $this->boundElements[$bound] === $element ) {
             ++$this->connectedElementKeyHits;
-            return $this->boundPrefix . $bound;
+            return $this->keyed($element, $this->boundPrefix . $bound);
         }
         if ( isset($this->connectedElementKeys[$element]) ) {
             ++$this->connectedElementKeyHits;
-            return $this->connectedElementKeys[$element];
+            return $this->keyed($element, $this->connectedElementKeys[$element]);
         }
 
         if ( $element->isConnected ) {
