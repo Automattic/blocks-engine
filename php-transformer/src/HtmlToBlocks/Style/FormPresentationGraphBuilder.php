@@ -695,7 +695,7 @@ final class FormPresentationGraphBuilder
         // Line breaks, and what stands between two choices, decide whether controls share a line.
         $controlsForCustomProperties = array_merge($this->presentationElements($form), $groupCaptions['elements'], iterator_to_array($form->getElementsByTagName('br'), false), $this->elementsBetweenChoices($form));
         if ( null !== $this->controlCaption ) $controlsForCustomProperties[] = $this->controlCaption['caption'];
-        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? StackedControlSpacing::BOX_PROPERTIES : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties, everyDevice: $providerRebuilds), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
+        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, array('row-gap'), $isPurchaseForm ? StackedControlSpacing::BOX_PROPERTIES : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties, everyDevice: $providerRebuilds), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
         $customPropertyAnalysis = (new CssRuleAnalyzer())->analyze(
             $stylesheets,
             $inlineCss,
@@ -732,6 +732,10 @@ final class FormPresentationGraphBuilder
             if ( null !== $caption && 'legend' !== strtolower($caption->tagName) && null !== ($labelRow = $this->labelRow($index, $caption, $control, $analysis['rules'], $customPropertyAnalysis['rules'], $variants)) ) {
                 $labelRows[] = $labelRow;
             }
+            // These were two form items; lowering the pair removes one of the form's gutters.
+            $directPair = 'form' === strtolower($form->tagName) && self::isWrappedFieldControl($control)
+                && ! self::isChoiceControl($control) && $control->parentNode?->isSameNode($form)
+                && $roles['label'] instanceof DOMElement && self::previousElementSibling($control)?->isSameNode($roles['label']);
             $labelGapFact = null;
             $deviceStyles = array();
             if ( null !== $this->requiredMarker && ($marker = ($this->requiredMarker)($control)) instanceof DOMElement ) {
@@ -808,6 +812,20 @@ final class FormPresentationGraphBuilder
                 }
                 if ( 'label' === $role ) {
                     $this->carryLabelColumnGap($styles, $provenance, $element, $analysis['rules'], $customPropertyAnalysis['rules']);
+                    if ( $directPair ) {
+                        $this->carryFormPairGap($styles, $provenance, $element, $control, $form, $analysis['rules'], $customPropertyAnalysis['rules'], $labelGapFact);
+                        $formLayout = $this->matched($form, $analysis['rules'], true, array('row-gap'));
+                        foreach ( $formLayout['conditional'] as $encoded => $facts ) {
+                            if ( isset($facts['gap']) || isset($facts['row-gap']) || isset($facts['display']) || isset($facts['flex-direction']) ) {
+                                $conditional[$encoded] ??= array();
+                            }
+                        }
+                        foreach ( array_intersect_key($formLayout['base'], array_flip(array('gap', 'row-gap', 'display', 'flex-direction'))) as $fact ) {
+                            foreach ( $this->customProperties->conditionsChanging($fact['value'], $form, $customPropertyAnalysis['rules'], true) as $condition ) {
+                                $conditional[json_encode($condition)] ??= array();
+                            }
+                        }
+                    }
                 }
                 if ( 'required_marker' === $role ) {
                     $this->carryMarkerGap($styles, $provenance, $element, $analysis['rules'], $customPropertyAnalysis['rules']);
@@ -865,6 +883,11 @@ final class FormPresentationGraphBuilder
                     }
                     if ( 'label' === $role ) {
                         $this->carryLabelColumnGap($patch, $variantProvenance, $element, $analysis['rules'], $customPropertyAnalysis['rules'], $condition);
+                        if ( $directPair && 'media' === ($condition['kind'] ?? null) ) {
+                            $rank = $this->carryFormPairGap($patch, $variantProvenance, $element, $control, $form, $analysis['rules'], $customPropertyAnalysis['rules'], $labelGapFact, $condition, $styles['margin_block_end'] ?? null);
+                            $precedence = array_replace($precedence, $rank);
+                            if ( ! isset($patch['margin_bottom']) ) unset($precedence['margin-bottom']);
+                        }
                     }
                     if ( 'required_marker' === $role ) {
                         $this->carryMarkerGap($patch, $variantProvenance, $element, $analysis['rules'], $customPropertyAnalysis['rules'], $condition);
@@ -3502,6 +3525,54 @@ final class FormPresentationGraphBuilder
         $margin = $markerStyles['margin_left'] ?? null;
         $styles['margin_left'] = null !== $margin ? 'calc(' . $margin . ' + ' . $gap . ')' : $gap;
         $provenance = array_merge($provenance, $this->provenance(array( 'margin-left' => $base[$property] ), $condition));
+    }
+
+    /** Carry the lost form gutter onto the paired caption, not onto the field's outer slot. */
+    private function carryFormPairGap(array &$styles, array &$provenance, DOMElement $label, DOMElement $control, DOMElement $form, array $rules, array $customRules, ?array $siblingMargin, ?array $condition = null, ?string $baseSpacing = null): array
+    {
+        $matched = $this->matched($form, $rules, true, array('row-gap'));
+        $layout = array_replace($matched['base'], null === $condition ? array() : ($this->effectiveConditional($matched['conditional'], $matched['base'])[json_encode($condition)] ?? array()));
+        $resolved = $this->styles(array_intersect_key($layout, array_flip(array('display', 'flex-direction', 'gap', 'row-gap'))), $form, $condition, $customRules, null === $condition);
+        $property = isset($layout['row-gap']) && (! isset($layout['gap']) || CssCascade::wins($layout['row-gap'], $layout['gap'])) ? 'row-gap' : 'gap';
+        $display = strtolower($resolved['display'] ?? '');
+        $vertical = in_array($display, array('grid', 'inline-grid'), true)
+            || (in_array($display, array('flex', 'inline-flex'), true) && 'column' === strtolower($resolved['flex_direction'] ?? ''));
+        $gap = $vertical ? (CssValueSplitter::splitTopLevelWhitespace($resolved[self::key($property)] ?? '')[0] ?? '0') : '0';
+        if ( in_array(strtolower($gap), array('0px', 'normal', 'initial', 'unset'), true) ) $gap = '0';
+        if ( '0' === $gap && null === $baseSpacing ) return array();
+
+        $labelFacts = array_intersect_key($this->layoutFacts($label, $rules, $condition), array_flip(array('margin', 'margin-block', 'margin-bottom', 'margin-block-end')));
+        $margin = null;
+        foreach ( $labelFacts as $name => $fact ) {
+            if ( null !== $margin && ! CssCascade::wins($fact, $margin) ) continue;
+            $value = $this->styles(array($name => $fact), $label, $condition, $customRules, null === $condition)[self::key($name)] ?? '';
+            $part = match ($name) {
+                'margin' => CssValueInspector::expandBoxShorthand($value)[2] ?? '',
+                'margin-block' => array_slice(CssValueSplitter::splitTopLevelWhitespace($value), -1)[0] ?? '',
+                default => $value,
+            };
+            if ( '' !== $part ) $margin = array('value' => $part) + $fact;
+        }
+        $parts = array($gap, $margin['value'] ?? '0');
+        if ( null !== $siblingMargin ) {
+            $parts[] = $this->styles(array('margin-block-end' => $siblingMargin), $control, $condition, $customRules, null === $condition)['margin_block_end'] ?? '0';
+        }
+        $parts = array_values(array_filter($parts, static fn (string $part): bool => ! in_array(strtolower($part), array('0', '0px', 'auto', 'initial', 'unset'), true)));
+        $spacing = count($parts) > 1 ? 'calc(' . implode(' + ', $parts) . ')' : ($parts[0] ?? '0');
+        if ( strlen($spacing) > self::MAX_STYLE_VALUE_BYTES
+            || ($spacing === $baseSpacing && array() === array_intersect_key($styles, array('margin' => true, 'margin_block' => true, 'margin_bottom' => true, 'margin_block_end' => true))) ) return array();
+        unset($styles['margin_bottom']);
+        foreach ( $provenance as &$fact ) {
+            $fact['properties'] = array_values(array_unique(array_map(static fn (string $name): string => 'margin-bottom' === $name ? 'margin-block-end' : $name, $fact['properties'])));
+        }
+        unset($fact);
+        $styles['margin_block_end'] = $spacing;
+        ksort($styles);
+        $source = $layout[$property] ?? $margin;
+        if ( null === $source ) return array();
+        $carried = array('margin-block-end' => $source);
+        $provenance = array_slice(array_merge($provenance, $this->provenance($carried, $condition)), 0, self::MAX_PROVENANCE);
+        return $this->precedence($carried);
     }
 
     /** A bare caption text node is an anonymous flex item, so the gap still separates it from the marker. */
