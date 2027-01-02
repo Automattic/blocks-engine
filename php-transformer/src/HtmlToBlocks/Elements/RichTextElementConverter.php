@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
@@ -38,7 +39,8 @@ final class RichTextElementConverter implements ElementConverter
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver $presentationResolver,
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization $richTextMaterializer,
         private readonly \Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime $runtime,
-        private readonly RichTextElementContext $context)
+        private readonly RichTextElementContext $context,
+        private readonly ?AuthorLayoutOwnership $authorLayout = null)
     {
     }
 
@@ -527,6 +529,16 @@ final class RichTextElementConverter implements ElementConverter
         $emptyLayout = $this->context->emptyInlineGeometryBlock($element, $fallbacks);
         if ( null !== $emptyLayout ) {
             return $emptyLayout;
+        }
+
+        // Empty geometry and sole controls already have native lowering paths.
+        if ( null !== $this->authorLayout && $this->authorLayout->hasIndependentControlItems($element) ) {
+            return $this->createBlock->createBlock(
+                'core/group',
+                $this->authorLayout->cssOwnedGroupAttributes($element),
+                $this->context->convertChildren($element, $fallbacks),
+                $element
+            );
         }
 
         if ( $this->richTextMaterializer->requiresHtmlFallbackForElement($element, $content) ) {

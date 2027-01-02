@@ -1,0 +1,11 @@
+<style>
+.step { display:grid; grid-template-columns:44px 36px 44px; align-items:center; text-align:center; gap:5px }
+.step button { width:44px; height:44px; min-width:30px; padding:0 0 3px; border:2px solid #963; border-radius:50%; background:none; color:#963; font:22px/1 sans-serif }
+.step button:hover:not(:disabled) { background:#963; color:white }
+.step button:disabled { opacity:.25 }
+@media (max-width:600px) {
+  .step { grid-template-columns:36px 30px 36px }
+  .step button { width:36px; height:36px }
+}
+</style>
+<ul><li>Flowers <span class="step"><button type="button" disabled data-minus="stem" aria-label="Remove one">−</button><span>0</span><button type="button" data-plus="stem" aria-label="Add one">+</button></span></li></ul>

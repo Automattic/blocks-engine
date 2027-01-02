@@ -628,7 +628,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->session->sourceStyleResolutionState()
         );
         $textLeafConverter = new TextLeafElementConverter($this->richTextMaterializer, $this->runtime, $this, $this->styleResolver, $this->sourceElementClassifier, $this->createTextLeafElementContext());
-        $richTextConverter = new RichTextElementConverter($this, $this->styleResolver, $this->richTextMaterializer, $this->runtime, $this->createRichTextElementContext());
+        $richTextConverter = new RichTextElementConverter($this, $this->styleResolver, $this->richTextMaterializer, $this->runtime, $this->createRichTextElementContext(), $this->authorLayoutOwnership);
         $svgConverter = new SvgElementConverter($this, $this->sourceElementClassifier, $this->styleResolver, new SvgElementContext(
             $inertElements->isInertHiddenSvgStorage(...),
             $this->runtimeIslands,
@@ -668,7 +668,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->runtimeIslands->retainsRuntimeTextLeafInRichText(...),
             $this->session->authorSelectorProjectionState()->semanticMarkersForElement(...),
             $this->emptyVisualRetention->isPseudoPaintedRichTextInline(...)
-        ), $this->styleResolver, $this->runtime, $this->sourceBlockAttributeProjector, $imageFrames, fn (DOMElement $element, array $childBlock): ?array => $this->wrapperCoalescer->foldedInlineWrapper($element, $childBlock));
+        ), $this->styleResolver, $this->runtime, $this->sourceBlockAttributeProjector, $imageFrames, fn (DOMElement $element, array $childBlock): ?array => $this->wrapperCoalescer->foldedInlineWrapper($element, $childBlock), $this->authorLayoutOwnership);
         $this->authoredFormControlBlockConverter = new AuthoredFormControlBlockConverter(
             $formControlMetadataBuilder,
             $this->styleResolver->conditionalStyle()->authoredPresentationDeclarations(...),
@@ -786,7 +786,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->imageDimensions->minimumPixelSize(...),
             $this->styleResolver,
             $this->emptyElementFootprint
-        ));
+        ), function (DOMElement $button): ?array {
+            $parent = $button->parentNode;
+            if ( ! $parent instanceof DOMElement || ( 'p' !== $parent->tagName && ! InlineContentElementConverter::handlesTag($parent->tagName) )
+                || ! $this->authorLayoutOwnership->hasIndependentControlItems($parent) ) {
+                return null;
+            }
+            return $this->authoredFormControlBlockConverter->runtimeButton($button);
+        });
         $detailsConverter = new DetailsElementConverter(new DetailsElementContext(
             $capturedDisclosureDialogs->fromDetails(...),
             $this->capturedDialogBlock(...),
