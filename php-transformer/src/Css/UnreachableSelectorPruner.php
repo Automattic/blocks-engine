@@ -55,6 +55,8 @@ final class UnreachableSelectorPruner
     private \stdClass $evidenceChunks;
     /** @var array<string, bool> */
     private array $typeNamed = array();
+    /** @var array<array-key, true>|null */
+    private ?array $lowercaseWords = null;
     /** @var array<string, bool> */
     private array $evidenceContains = array();
     private ?UnusedCustomPropertyPruner $propertyPruner = null;
@@ -81,9 +83,9 @@ final class UnreachableSelectorPruner
         foreach ($texts as $text) {
             // Set keys in place: a property union (`+=`) copies the whole set per text.
             $named = self::withoutMarkupNames($text);
-            if (preg_match_all('/[\w-]+/', $named, $matches)) foreach (array_flip($matches[0]) as $token => $_) $this->live[$token] = true;
-            if ($named !== $text && preg_match_all('/[\w-]+/', $text, $matches)) foreach (array_flip($matches[0]) as $token => $_) $markup[$token] = true;
-            if (preg_match_all('/[A-Za-z][\w-]*[-_](?=["\'`$+])/', $text, $matches)) $prefixes += array_fill_keys($matches[0], true);
+            foreach (self::words($named) as $token => $_) $this->live[$token] = true;
+            if ($named !== $text) foreach (self::words($text) as $token => $_) $markup[$token] = true;
+            $prefixes += self::prefixes($text);
         }
         $this->livePrefixes = array_keys($prefixes);
         $this->hasPasswordField = isset($this->live['password']) && 1 === preg_match('/<input\b[^>]*\btype\s*=\s*["\']?password\b/i', $this->evidenceText);
@@ -98,6 +100,45 @@ final class UnreachableSelectorPruner
         // Readers are judged with the most conservative arm pruning (IDs kept).
         if (null !== $stylesheets) $this->propertyPruner = new UnusedCustomPropertyPruner($this->reachableStylesheets($stylesheets), $texts);
     }
+
+    /**
+     * The distinct runs of letters, digits, `_` and `-` in a text, as keys.
+     *
+     * @return array<array-key, int>
+     */
+    private static function words(string $text): array
+    {
+        static $separators = null;
+        $separators ??= (string) preg_replace('/[\w-]+/', '', implode('', array_map(chr(...), range(0, 255))));
+        $words = array_flip(explode(' ', strtr($text, $separators, str_repeat(' ', strlen($separators)))));
+        unset($words['']);
+        return $words;
+    }
+
+    /**
+     * The names a string or template literal may go on from, as keys: words
+     * that end in a dash or underscore before a quote, `$` or `+`. Few do, so
+     * look for that ending and read the word before it.
+     *
+     * @return array<string, true>
+     */
+    private static function prefixes(string $text): array
+    {
+        $prefixes = array();
+        preg_match_all('/[-_](?=["\'`$+])/', $text, $endings, PREG_OFFSET_CAPTURE);
+        $read = 0;
+        foreach ($endings[0] as [, $offset]) {
+            // The word starts after the last other byte, and never before the previous ending.
+            $window = substr($text, $read, $offset + 1 - $read);
+            $word = substr($window, strlen($window) - strspn(strrev($window), self::WORD_BYTES));
+            $name = substr($word, strspn($word, '0123456789_-'));
+            if ('' !== $name) $prefixes[$name] = true;
+            $read = $offset + 1;
+        }
+        return $prefixes;
+    }
+
+    private const WORD_BYTES = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
 
     /**
      * Judges selectors against one complete document alone. Its markup already
@@ -364,7 +405,14 @@ final class UnreachableSelectorPruner
      */
     private function typeNamed(string $type): bool
     {
-        return $this->typeNamed[$type = strtolower($type)] ??= 1 === preg_match('/(?<![\w-])' . preg_quote($type, '/') . '(?![\w-])/i', $this->evidenceText);
+        $type = strtolower($type);
+        if (isset($this->typeNamed[$type])) return $this->typeNamed[$type];
+        // Every word of the evidence is live, as a name or as markup.
+        if (strlen($type) === strspn($type, 'abcdefghijklmnopqrstuvwxyz0123456789_-')) {
+            $this->lowercaseWords ??= array_change_key_case($this->live, CASE_LOWER);
+            return $this->typeNamed[$type] = isset($this->lowercaseWords[$type]);
+        }
+        return $this->typeNamed[$type] = 1 === preg_match('/(?<![\w-])' . preg_quote($type, '/') . '(?![\w-])/i', $this->evidenceText);
     }
 
     /**
