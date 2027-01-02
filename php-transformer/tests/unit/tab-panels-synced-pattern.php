@@ -34,7 +34,7 @@ $assert = static function (bool $ok, string $message, string $detail = '') use (
 $labels = array('Alpha', 'Beta', 'Gamma');
 $aside = '<aside class="shared-aside"><h3>Opening hours</h3><ul><li>Monday to Friday</li><li>Saturday mornings</li></ul></aside>';
 $region = static fn(string $label, string $shared): string => '<div class="card"><div class="description"><p>' . $label . ' description text</p></div>' . $shared . '</div>';
-$plan = static function (callable $shared, string $css = '') use ($labels, $region): array {
+$plan = static function (callable $shared, string $css = '', ?string $script = null) use ($labels, $region): array {
     $states = array();
     foreach ($labels as $index => $label) {
         $html = $region($label, $shared($label));
@@ -47,7 +47,7 @@ $plan = static function (callable $shared, string $css = '') use ($labels, $regi
         );
     }
     $source = '<html><head><title>Tabs</title><style>.card{display:grid;grid-template-columns:2fr 1fr}.card>.shared-aside{background:#eee;padding:12px}' . $css . '</style></head><body><main><div>'
-        . implode('', array_map(static fn(string $label): string => '<button type="button">' . $label . '</button>', $labels))
+        . implode('', array_map(static fn(string $label): string => '<button type="button" data-select="' . $label . '">' . $label . '</button>', $labels))
         . '</div>' . $region($labels[0], $shared($labels[0])) . '</main></body></html>';
     return (new ArtifactCompiler())->compile(array(
         'entrypoint' => 'website/index.html',
@@ -57,7 +57,7 @@ $plan = static function (callable $shared, string $css = '') use ($labels, $regi
             array('path' => 'interaction-states.json', 'content' => (string) json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v2', 'pages' => array(array('sourceUrl' => 'https://example.test/', 'components' => captured_components($states)))), JSON_UNESCAPED_SLASHES)),
         ),
         'reports' => array('capture-receipt.json', 'interaction-states.json'),
-    ))->toWordPressSitePlanView()['wordpress_site_plan'] ?? array();
+    ), null === $script ? array() : array('script_hooks' => $script))->toWordPressSitePlanView()['wordpress_site_plan'] ?? array();
 };
 $panels = static function (string $markup): array {
     preg_match_all('/<!-- wp:tab-panel .*?<!-- \/wp:tab-panel -->/s', $markup, $matches);
@@ -65,6 +65,28 @@ $panels = static function (string $markup): array {
 };
 
 $shared = $plan(static fn(string $label): string => $aside);
+$hooked = $plan(static fn(string $label): string => $aside, '', 'document.querySelectorAll(".shared-aside h3");');
+$hookReport = $hooked['script_hooks']['website/index.html'] ?? array();
+$assert(1 === count($hooked['synced_patterns'] ?? array()), 'script hooks leave the repeated subtree synced');
+$assert(6 === count($hookReport['hooks'] ?? array()) && array() === ($hookReport['unplaced'] ?? null), 'all three copies of the aside and its heading are mapped', json_encode($hookReport));
+foreach ($hookReport['hooks'] ?? array() as $key => $hook) {
+    $class = $hook['class'] ?? $key;
+    $hookMarkup = $hooked['synced_patterns'][0]['canonical_block_markup'] ?? '';
+    $assert(1 === preg_match_all('/<[^!][^>]*\bclass="[^"]*\b' . preg_quote($class, '/') . '\b[^"]*"/', $hookMarkup), 'each shared class lands once in the pattern markup');
+}
+$tabbed = $plan(static fn(string $label): string => $aside, '', 'document.querySelectorAll("[data-select]");');
+$tabMarkup = $tabbed['pages'][0]['canonical_block_markup'] ?? '';
+$tabReport = $tabbed['script_hooks']['website/index.html'] ?? array();
+$assert($labels === array_values(array_map(static fn(array $row): string => $row['attributes']['data-select'] ?? '', $tabReport['hooks'] ?? array())), 'tab controls retain their source hook values', json_encode($tabReport));
+$assert(array() === ($tabReport['unplaced'] ?? null), 'the tab controls are placed');
+$baselineMarkup = $shared['pages'][0]['canonical_block_markup'] ?? '';
+$withoutTabHooks = preg_replace('/,"metadata":\{"blocksEngineScriptHookTabs":\{[^{}]*\}\}/', '', $tabMarkup);
+$assert($baselineMarkup === $withoutTabHooks, 'tab hook metadata leaves the saved block shape unchanged');
+$resolvedTabs = (new WordPressSitePlanResolver())->resolve($tabbed, array('theme_uri' => 'https://destination.example/themes/tabs'));
+$assert(str_contains($resolvedTabs['pages'][0]['resolved_block_markup'] ?? '', 'blocksEngineScriptHookTabs'), 'resolved tabs retain render-time hook metadata');
+foreach (array_keys($tabReport['hooks'] ?? array()) as $class) {
+    $assert(1 === substr_count($tabMarkup, $class), 'each tab class has one carrier');
+}
 $markup = (string) ($shared['pages'][0]['canonical_block_markup'] ?? '');
 $patterns = $shared['synced_patterns'] ?? array();
 $assert(1 === count($patterns), 'the aside every panel repeats becomes one synced_patterns entry', (string) json_encode($patterns));

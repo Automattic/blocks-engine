@@ -175,12 +175,13 @@ final class VisualIframeBlockGenerator
             unset($frame['src'], $frame['className']);
             // A present but empty sandbox is more restrictive than no sandbox.
             if ($surface->hasAttribute('sandbox')) $frame['sandbox'] ??= '';
+            $sizedElsewhere = EmbedFrameMetadata::isSizedElsewhere($frame);
             $block = $createBlock->createBlock(
                 'core/embed',
                 array_filter(array(
                     'url' => $url,
                     'type' => 'rich',
-                    'className' => $visualIframeAttributes['className'] ?? '',
+                    'className' => SourceDom::mergeClassNames($visualIframeAttributes['className'] ?? '', $sizedElsewhere ? SourceBlockAttributeProjector::SIZED_FRAME_EMBED_CLASS : ''),
                     'metadata' => array( EmbedFrameMetadata::KEY => $frame ),
                 ), static fn (mixed $value): bool => '' !== $value),
                 array(),

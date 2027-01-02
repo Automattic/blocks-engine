@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
+:root{--ink:#111316;--yellow:#ffd21a;--muted:#51555b;--rule:#d7d9db;--pad:clamp(26px,7.25vw,140px);--head:86px}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:var(--head)}
+body,h1,h2,p{margin:0}
+body{font:16px/1.55 Arial,sans-serif;color:var(--ink);background:#fff;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+img{display:block;max-width:100%;height:auto}
+button,input,textarea{font:inherit;color:inherit}
+button{background:none;border:none;cursor:pointer;padding:0}
+:focus-visible{outline:3px solid #4288e6;outline-offset:4px}
+.wrap{width:min(calc(100% - 2 * var(--pad)),1320px);margin:auto}
+.ico{width:1.25em;height:1.25em;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.skip{position:fixed;top:-100px;left:10px;padding:10px;z-index:10;background:white}
+.skip:focus{top:10px}
+header{background:white;position:sticky;top:0;z-index:5;box-shadow:0 1px 0 #0000000f}
+.bar,.row,.actions,.arrows,.button,.round,.logo,nav,.card-title,.eyebrow,.back,.contacts a,.inputrow,summary{display:flex;align-items:center}
+.bar,.row,.card-title{justify-content:space-between}
+.bar{height:var(--head);gap:20px}
+.logo{gap:6px;flex:none}
+.logo img{width:35px}
+.logo span{font-weight:700;display:block;line-height:1;letter-spacing:-1.65px;font-size:32px;-webkit-text-stroke:.55px}
+.logo small{display:block;text-transform:uppercase;letter-spacing:3.9px;font-weight:700;font-size:10.5px;margin:5px 0 0 2px;-webkit-text-stroke:0}
+nav{gap:clamp(20px,2.5vw,47px)}
+nav a{font-size:15px;position:relative;font-weight:400;-webkit-text-stroke:.35px;letter-spacing:-.25px;white-space:nowrap}
+nav a:after{content:"";position:absolute;left:0;bottom:-8px;background:#ffcb00;height:3px;width:0;transition:width .2s}
+nav a[aria-current]:after,nav a:hover:after{width:100%}
+.button{width:fit-content;min-height:56px;justify-content:center;gap:12px;padding:14px 25px;font-size:16px;line-height:1.3;letter-spacing:-.3px;font-weight:700;border-radius:8px;transition:transform .2s,background .2s,color .2s}
+.button:hover{transform:translateY(-2px)}
+.black{color:white;background:var(--ink)}
+.black:hover{background:#32363a}
+header .button{min-height:46px;padding:12px 21px;font-size:15px;gap:17px}
+.toggle{display:none}
+@media(max-width:1000px){
+:root{--head:76px}
+header .button{margin-left:auto}
+.toggle{display:grid;place-items:center;width:38px;height:44px;font-size:21px}
+.toggle[aria-expanded=false] svg:last-child,.toggle[aria-expanded=true] svg:first-child{display:none}
+nav{display:none;position:absolute;top:100%;left:0;width:100%;background:#fff;box-shadow:0 10px 14px #0001;padding:5px var(--pad) 20px}
+nav.open{display:block}
+nav a{display:block;padding:14px 0;border-top:1px solid #eee;font-size:16px}
+nav a:after{display:none}
+}
+@media(max-width:760px){
+:root{--head:70px;--pad:6vw}
+.bar{gap:12px}
+.logo img{width:28px}
+.logo span{font-size:26px}
+.logo small{font-size:8.5px;letter-spacing:3px;margin-top:4px}
+header .button{font-size:13px;padding:10px 14px;min-height:40px;gap:8px}
+.toggle{width:28px}
+}
+header img{aspect-ratio:1}
+</style></head><body>
+<header data-blocks-engine-node-id="n11">
+<div class="wrap bar" data-blocks-engine-node-id="n12"><a class="logo" href="#home" aria-label="Voltline Electrical home" data-blocks-engine-node-id="n13"><img src="/media/bolt.svg" width="36" height="50" alt="" data-blocks-engine-node-id="n14" data-blocks-engine-capture-glyph-color="#ffce08"><span data-blocks-engine-node-id="n15">Voltline<small data-blocks-engine-node-id="n16">Electrical</small></span></a>
+<nav aria-label="Main" id="nav" data-blocks-engine-capture-existing-panel="{&quot;resting&quot;:{&quot;style&quot;:null,&quot;class&quot;:&quot;data-blocks-engine-capture-dropdown&quot;,&quot;hidden&quot;:false},&quot;opened&quot;:{&quot;style&quot;:&quot;display: block ; visibility: visible !important;&quot;,&quot;class&quot;:&quot;open data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown&quot;}}" data-blocks-engine-capture-resting-panel="" data-blocks-engine-capture-observed-placement="true" data-blocks-engine-capture-dialog-panel="nav" class="data-blocks-engine-capture-dropdown">
+<a href="#home" aria-current="location" data-blocks-engine-node-id="n18">Home</a>
+<a href="#services" data-blocks-engine-node-id="n19">Services</a>
+<a href="#emergency" data-blocks-engine-node-id="n20">Emergency callouts</a>
+<a href="#areas" data-blocks-engine-node-id="n21">Areas we cover</a>
+<a href="#contact" data-blocks-engine-node-id="n22">Contact</a>
+</nav>
+<a class="button black" href="#contact" data-blocks-engine-node-id="n23">Get a quote <svg class="ico" viewBox="0 0 24 24" aria-hidden="true" data-blocks-engine-node-id="n24" data-blocks-engine-capture-glyph-color="#ffffff"><path d="M5 19 19 5M6 5h13v13" data-blocks-engine-node-id="n25"></path></svg></a>
+<button class="toggle" aria-expanded="false" aria-controls="nav" aria-label="Menu" data-blocks-engine-node-id="n26" data-blocks-engine-capture-dialog-panel-state="{&quot;html&quot;:&quot;\n<a href=\&quot;#home\&quot; aria-current=\&quot;location\&quot;>Home</a>\n<a href=\&quot;#services\&quot;>Services</a>\n<a href=\&quot;#emergency\&quot;>Emergency callouts</a>\n<a href=\&quot;#areas\&quot;>Areas we cover</a>\n<a href=\&quot;#contact\&quot;>Contact</a>\n&quot;,&quot;style&quot;:&quot;display: block ; visibility: visible !important;&quot;,&quot;class&quot;:&quot;open data-blocks-engine-capture-dropdown&quot;}" data-blocks-engine-capture-disclosure-label="Menu" data-blocks-engine-capture-dialog-trigger="nav" aria-haspopup="menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" data-blocks-engine-node-id="n27"><path d="M2 6h20M2 12h20M2 18h20" data-blocks-engine-node-id="n28"></path></svg><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" data-blocks-engine-node-id="n29"><path d="M5 5l14 14M5 19 19 5" data-blocks-engine-node-id="n30"></path></svg></button></div>
+</header>
+<main><h1>Home</h1></main>
+</body></html>

@@ -18,6 +18,9 @@ final class NavigationOpenerPresentation
     public const METADATA_KEY = 'blocksEngineNavigationOpener';
     public const LABEL_CLASS = 'blocks-engine-navigation-opener-label';
 
+    private const ARTWORK_BOXES = array('div', 'span', 'i', 'b', 'em', 'strong', 'small');
+    private const ARTWORK_LAYOUT = array('position', 'inset', 'top', 'right', 'bottom', 'left', 'place-items', 'gap', 'row-gap', 'column-gap', 'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'flex-direction', 'align-self', 'justify-self', 'grid-template-columns', 'grid-template-rows', 'vertical-align');
+
     private const BOX = array('box-sizing', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-inline', 'margin-inline-start', 'margin-inline-end', 'border', 'border-width', 'border-style', 'border-color', 'border-radius', 'background', 'background-color', 'color', 'display', 'align-items', 'justify-content', 'transform', 'transform-origin', 'translate', 'rotate', 'scale');
     private const PAINT = array('fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin');
     private const LAYOUT = array('display', 'flex-direction', 'align-items', 'justify-content', 'gap', 'row-gap', 'column-gap');
@@ -77,6 +80,83 @@ final class NavigationOpenerPresentation
             $icon = $candidate;
         }
         return $icon;
+    }
+
+    /**
+     * Keep the resting icon's boxes instead of trying to infer a drawing from
+     * their dimensions. The same grid, flex and inline layout can then size
+     * and place both em-sized SVGs and CSS-painted elements.
+     *
+     * @return array{artwork:string,button:array<string,array<string,string>>,icon:array<string,array<string,string>>,childrenCss:string}|null
+     */
+    public function capturedArtwork(DOMElement $control): ?array
+    {
+        if (null === $this->svgMarkup || 0 === $control->childElementCount) return null;
+        $properties = array_merge(self::BOX, self::ARTWORK_LAYOUT, self::LABEL_TYPE, self::PAINT, array('border-top', 'border-right', 'border-bottom', 'border-left', 'box-shadow', 'opacity', 'visibility'));
+        $presentation = $this->styles->conditionalStyle();
+        $childrenCss = '';
+        $svgStyles = function (DOMElement $parent, string $selector) use (&$svgStyles, $presentation): string {
+            $css = '';
+            $index = 0;
+            foreach ($parent->childNodes as $child) {
+                if (!$child instanceof DOMElement) continue;
+                $path = $selector . '>:nth-child(' . ++$index . ')';
+                $css .= $this->css($path, $presentation->authoredControlPresentation($child, self::PAINT, complete: true), $child);
+                $css .= $svgStyles($child, $path);
+            }
+            return $css;
+        };
+        $markup = function (DOMElement $parent, string $selector) use (&$markup, &$childrenCss, $control, $properties, $presentation, $svgStyles): ?string {
+            $html = '';
+            $index = 0;
+            foreach ($parent->childNodes as $child) {
+                if (!$child instanceof DOMElement) {
+                    if (XML_TEXT_NODE === $child->nodeType) {
+                        if ('' !== trim($child->textContent ?? '')) return null;
+                        $html .= $child->textContent;
+                    }
+                    continue;
+                }
+                $tag = strtolower($child->tagName);
+                ++$index;
+                // Keep even hidden siblings: the resting stylesheet may use
+                // structural selectors to choose one of several drawings.
+                // A lone direct SVG keeps the native opener's SVG selector.
+                $path = $selector . ('svg' === $tag && $parent->isSameNode($control) && 1 === $parent->childElementCount
+                    ? '>svg' : '>:nth-child(' . $index . ')');
+                $rules = $presentation->authoredControlPresentation($child, $properties, complete: true);
+                if ($child->hasAttribute('hidden')) $rules['']['display'] ??= 'none';
+                if ('svg' === $tag) {
+                    $resting = self::withoutScriptStartedAnimation($child);
+                    // Keep the existing static-SVG path for script-started
+                    // animation, whose stripped nodes change the source tree.
+                    if ($resting->getElementsByTagName('*')->length !== $child->getElementsByTagName('*')->length
+                        || !SvgMaterializer::isPassiveSvgMarkup($resting)) return null;
+                    $svg = ($this->svgMarkup)($child);
+                    $childrenCss .= $svgStyles($child, $path);
+                    if ('' === $svg || !SourceDom::isSafeSvgContent($svg)) return null;
+                    $html .= $svg;
+                    // Core imposes display:block and fill:currentColor on SVGs.
+                    $rules[''] += array('display' => 'inline', 'fill' => $child->getAttribute('fill') ?: 'inherit');
+                } elseif (in_array($tag, self::ARTWORK_BOXES, true)) {
+                    $contents = $markup($child, $path);
+                    if (null === $contents) return null;
+                    $html .= '<' . $tag . '>' . $contents . '</' . $tag . '>';
+                } else {
+                    return null;
+                }
+                $childrenCss .= $this->css($path, $rules, $child);
+            }
+            return $html;
+        };
+        $artwork = $markup($control, '%opener%');
+        if (null === $artwork || '' === trim($artwork)) return null;
+        // A normal button lays out inline children in a line box, not Core's
+        // flex box. Let author layout and typography replace these defaults.
+        $button = $presentation->authoredControlPresentation($control, $properties, complete: true);
+        $button[''] += array('display' => 'flow-root', 'align-items' => 'normal', 'justify-content' => 'normal');
+
+        return array('artwork' => $artwork, 'button' => $button, 'icon' => array(), 'childrenCss' => $childrenCss);
     }
 
     /** @return array{artwork:string,text?:string,label?:string,labelBeforeIcon?:bool,button:array<string,array<string,string>>,icon:array<string,array<string,string>>,labelStyle?:array<string,array<string,string>>}|null */
@@ -476,7 +556,7 @@ final class NavigationOpenerPresentation
                 $safeValues = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(array($property => $value));
                 // Resting classification deliberately omits transforms and
                 // logical box sides; a replaced control owns those families.
-                if (in_array($property, array('box-sizing', 'transform', 'transform-origin', 'translate', 'rotate', 'scale', 'margin-inline', 'margin-inline-start', 'margin-inline-end', 'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin'), true)) $safeValues[$property] = $value;
+                if (in_array($property, array('box-sizing', 'transform', 'transform-origin', 'translate', 'rotate', 'scale', 'margin-inline', 'margin-inline-start', 'margin-inline-end', 'flex-shrink', 'justify-self', 'vertical-align', 'opacity', 'visibility', 'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin'), true)) $safeValues[$property] = $value;
                 foreach ($safeValues as $name => $safe) $parts[] = $name . ':' . $safe . '!important';
             }
             if (array() === $parts) continue;

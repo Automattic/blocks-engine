@@ -40,6 +40,18 @@ final class RuntimeSelectorVocabulary
         return '(?:' . $name . ')?(?:' . $attribute . '){2,}|(?:[#.]' . $name . '|' . $name . '\\.' . $name . '|' . $attribute . '|' . $name . $attribute . '|canvas|svg|' . implode('|', self::RUNTIME_TAG_SELECTORS) . ')';
     }
 
+    /** @param list<string> $selectors @return array<string,true> */
+    public static function selectorTagNames(array $selectors): array
+    {
+        $tags = array();
+        foreach ($selectors as $selector) {
+            $selector = preg_replace('/\[[^\]]*\]|"[^"]*"|\'[^\']*\'/', '[]', $selector) ?? '';
+            preg_match_all('/(?:^|[\s>+~,(])([a-z][a-z0-9_-]*)/i', $selector, $matches);
+            foreach ($matches[1] ?? array() as $tag) $tags[strtolower($tag)] = true;
+        }
+        return $tags;
+    }
+
     /**
      * Whether a selector names presentation rather than behavior.
      *

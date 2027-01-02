@@ -269,6 +269,31 @@ foreach (array(
     $assert('passed' === $editabilityStatus($converted), $case . ' editability', $markup);
 }
 
+// A state colour of an inline control belongs to its carrier. The box around
+// the line still has its own text colour as a block setting, unless the box
+// itself changes colour.
+$boxColor = static function (string $line, string $css) use ($assert): array {
+    $compiled = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<style>body{color:#222}.note{color:#0a5b3d;padding:12px}.line{display:inline-block}'
+        . '.note .more{padding:4px 8px;color:#b9276b}.note .more:hover{color:#7a1745}' . $css . '</style><main><h1>Workshop</h1><div class="note">' . $line . '</div></main>')))->toArray();
+    $page = $compiled['source_reports']['wordpress_site_plan']['pages'][0] ?? array();
+    $markup = (string) ($page['canonical_block_markup'] ?? $page['block_markup'] ?? '');
+    preg_match('/<!-- wp:group (\{"className":"note\b[^>]*\}) -->/', $markup, $group);
+    return array((string) (json_decode($group[1] ?? '{}', true)['textColor'] ?? ''), $markup);
+};
+$words = '<span>Made</span> <span>by</span> <span>hand.</span>';
+[$plainBoxColor] = $boxColor('<span class="line">' . $words . '</span>', '');
+$assert('' !== $plainBoxColor, 'box-without-control-has-its-text-colour');
+foreach ( array(
+    'button' => '<span class="line">' . $words . ' <button type="button" class="more"><span>Read more</span></button></span>',
+    'button in a paragraph' => '<p>Made by hand. <button type="button" class="more">Read more</button></p>',
+    'label' => '<span class="line">' . $words . ' <label class="more">Size</label></span>',
+) as $case => $line ) {
+    [$color, $markup] = $boxColor($line, '');
+    $assert($plainBoxColor === $color, $case . ' leaves the box its text colour', $markup);
+    $assert(1 === substr_count($markup, '<!-- wp:paragraph') && str_contains($markup, 'blocks-engine-inline-'), $case . ' stays in one paragraph', $markup);
+    $assert('' === $boxColor($line, '.note:hover{color:#111}')[0], $case . ' leaves a changing box colour in the stylesheet');
+}
+
 if ($failures) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);

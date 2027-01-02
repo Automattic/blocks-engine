@@ -1,0 +1,72 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
+:root{--lime:#c1fa39;--paper:#f7f7f2;--ink:#101110;--line:#cccfc8;--pad:clamp(62px,6.6vw,110px)}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body,h1,h2,h3,p,figure{margin:0}
+body{background:var(--paper);color:var(--ink);font:16px/1.52 Arial,sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
+button,a{cursor:pointer;touch-action:manipulation}
+button{background:none;padding:0;border:0}
+a{text-decoration:none;color:inherit}
+svg{width:21px;height:21px;stroke:currentColor;stroke-width:2;fill:none;flex-shrink:0}
+img{display:block;max-width:100%;object-fit:cover}
+:focus-visible{outline:3px solid #5282fa;outline-offset:5px}
+[hidden]{display:none!important}
+.skip,.sr,.symbols{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.skip:focus{clip-path:none;z-index:5;background:#fff;padding:1em;width:auto;height:auto}
+.ne{transform:rotate(-45deg)}.se{transform:rotate(45deg)}.down{transform:rotate(90deg)}.up{transform:rotate(-90deg)}.back{transform:rotate(180deg)}
+.wrap{width:min(87.5%,1344px);margin-inline:auto}
+.dark,header,.hero{background:var(--ink);color:white}
+header{position:relative;z-index:3;border-bottom:1px solid #ffffff20;background:#0c0d0c}
+.bar,.brand,.actions,nav,.section-head,.btn,.kicker,.link,.story-controls,footer a{display:flex;align-items:center}
+.bar,.section-head{justify-content:space-between}
+.bar{height:clamp(76px,6vw,94px)}
+.brand{font:700 29px/1 Impact,sans-serif;letter-spacing:-.02em;text-transform:uppercase;gap:12px;white-space:nowrap}
+.brand img{width:54px;height:auto}
+nav{gap:clamp(22px,3vw,52px);font-size:15px;font-weight:700;margin-right:3vw}
+nav a,footer a{transition:color .18s}
+nav a:hover,footer a:hover{color:var(--lime)}
+.btn{display:inline-flex;justify-content:center;background:var(--lime);color:var(--ink);gap:24px;border-radius:5px;font-weight:700;min-height:56px;padding:0 25px;line-height:1.2;transition:background-color .2s,color .2s,border-color .2s}
+.btn.small{min-height:45px;font-size:15px;gap:18px;padding:0 19px}
+.btn.outline{color:white;background:#0002;border:1px solid #ffffff80}
+.btn:hover{background:#fff;color:var(--ink);border-color:white}
+.btn.ink{background:var(--ink);color:#fff}
+.btn.ink:hover{background:#383a35}
+.menu-btn{display:none}
+@media(max-width:880px){
+ .menu-btn{display:grid;gap:6px;padding:13px 0 13px 9px}
+ .menu-btn span{width:24px;height:2px;background:white}
+ .menu-btn[aria-expanded=true] span:first-child{transform:translateY(4px) rotate(45deg)}
+ .menu-btn[aria-expanded=true] span:last-child{transform:translateY(-4px) rotate(-45deg)}
+ header .btn{margin-left:auto;margin-right:18px}
+ nav{display:none;position:absolute;top:100%;left:0;width:100%;background:var(--ink);padding:6px 5% 22px;box-shadow:0 12px 24px #0003}
+ nav.open{display:grid;gap:0}
+ nav a{border-top:1px solid #ffffff30;padding-block:15px}
+}
+@media(max-width:700px){
+ :root{--pad:49px}
+ .wrap{width:89%}
+ .bar{height:66px}
+ .brand{font-size:22px;gap:7px}.brand img{width:39px}
+ header .btn.small{font-size:12px;gap:7px;padding:0 11px;min-height:37px;margin-right:12px}
+ .small svg{width:16px}
+ .menu-btn{padding-left:3px}
+ .menu-btn span{width:21px}
+}
+header img{aspect-ratio:1}
+</style></head><body>
+<header data-blocks-engine-node-id="n19">
+  <div class="wrap bar" data-blocks-engine-node-id="n20">
+    <a class="brand" href="#top" data-blocks-engine-node-id="n21"><img src="/media/mark.svg" alt="" width="57" height="36" data-blocks-engine-node-id="n22" data-blocks-engine-capture-glyph-color="#c1fa39">Alex Morgan<span class="sr" data-blocks-engine-node-id="n23"> Training</span></a>
+    <nav id="menu" aria-label="Main" data-blocks-engine-node-id="n24">
+      <a href="#packages" data-blocks-engine-node-id="n25">Packages</a>
+      <a href="#stories" data-blocks-engine-node-id="n26">Client stories</a>
+      <a href="#about" data-blocks-engine-node-id="n27">About me</a>
+      <a href="#faq" data-blocks-engine-node-id="n28">FAQ</a>
+    </nav>
+    <a class="btn small" href="#contact" data-blocks-engine-node-id="n29">Book a free call <svg class="ne" aria-hidden="true" data-blocks-engine-node-id="n30" data-blocks-engine-capture-glyph-color="#101110"><use href="#arrow" data-blocks-engine-node-id="n31"></use></svg></a>
+    <button class="menu-btn" aria-label="Toggle navigation" aria-controls="menu" aria-expanded="false" data-blocks-engine-node-id="n32"><span data-blocks-engine-node-id="n33"></span><span data-blocks-engine-node-id="n34"></span></button>
+  </div>
+</header>
+<main><h1>Home</h1></main>
+</body></html>

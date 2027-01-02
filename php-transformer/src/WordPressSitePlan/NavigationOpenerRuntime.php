@@ -6,6 +6,24 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 /** Native Core navigation owns events; only its generated opener content is replaced. */
 final class NavigationOpenerRuntime
 {
+    /** Keep the existing runtime unchanged on plans without captured artwork. */
+    public static function capturedArtworkSource(): string
+    {
+        return <<<'PHP'
+add_filter( 'render_block_core/navigation', static function ( string $content, array $block ): string {
+    $artwork = $block['attrs']['metadata']['blocksEngineNavigationOpener']['capturedArtwork'] ?? null;
+    if ( ! is_string( $artwork ) || '' === $artwork ) return $content;
+    $attributes = array_fill_keys( array( 'xmlns', 'width', 'height', 'viewbox', 'preserveaspectratio', 'fill', 'fill-rule', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity', 'stroke-dasharray', 'stroke-dashoffset', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'points', 'transform', 'class', 'style', 'aria-hidden' ), true );
+    $allowed = array_fill_keys( array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'defs', 'clippath', 'mask', 'lineargradient', 'radialgradient', 'stop' ), $attributes + array_fill_keys( array( 'id', 'clip-path', 'mask', 'offset', 'stop-color', 'stop-opacity', 'gradientunits', 'gradienttransform', 'vector-effect' ), true ) );
+    $allowed += array_fill_keys( array( 'div', 'span', 'i', 'b', 'em', 'strong', 'small' ), array() );
+    $artwork = wp_kses( $artwork, $allowed );
+    return preg_replace_callback( '/(<button\b[^>]*\bclass="[^"]*\bwp-block-navigation__responsive-container-open\b[^"]*"[^>]*>)(.*?)(<\/button>)/s', static function ( array $match ) use ( $artwork ): string {
+        return $match[1] . $artwork . $match[3];
+    }, $content, 1 ) ?? $content;
+}, 10, 2 );
+PHP;
+    }
+
     public static function source(): string
     {
         return <<<'PHP'
