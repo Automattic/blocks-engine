@@ -27,7 +27,7 @@ final class OriginalHtmlSite
      *        and value, from a block's settings. An element with another one stays HTML. `article` gives the address of an article below the home page,
      *        without slashes round it, or null to leave it a page; without this option every page stays a page.
      *        `feeds` holds the text of the site's RSS and Atom files by path. They name articles and are not in the result.
-     * @return array{schema:string,pages:list<array<string,mixed>>,template_parts:list<array{slug:string,area:string,content:string}>,files:array<string,string|null>,counts:array<string,int>,icons:list<string>,photo_alts:array<string,string>,diagnostics:list<array<string,mixed>>}
+     * @return array{schema:string,pages:list<array<string,mixed>>,template_parts:list<array{slug:string,area:string,content:string}>,files:array<string,string|null>,counts:array<string,int>,looks:array<string,list<array{media:string,state:string,style:string}>>,icons:list<string>,photo_alts:array<string,string>,diagnostics:list<array<string,mixed>>}
      */
     public function compile(array $files, array $options): array
     {
@@ -112,11 +112,14 @@ final class OriginalHtmlSite
         }
         foreach ($inlineStyles as $name => $style) $written[$name] = (new EditorStylesheet($photoSelectors))->convert($style);
 
+        $looks = new DesignLooks();
+        foreach ($pages as $file => $html) $looks->add($file, $html, self::stylesheets($html, $file, $files, $addresses));
+
         $builder->reportParts();
         $parts = array();
         foreach ($builder->parts as $area => $variants) foreach ($variants as $part) $parts[] = array('slug' => $part['slug'], 'area' => $area, 'content' => $part['markup']);
 
-        return array('schema' => self::SCHEMA, 'pages' => $compiled, 'template_parts' => $parts, 'files' => $written, 'counts' => $builder->counts, 'icons' => $icons, 'photo_alts' => array_map(static fn(array $found): string => (string) array_key_first($found), array_filter($alts, static fn(array $found): bool => 1 === count($found))), 'diagnostics' => array_merge($diagnostics, $builder->diagnostics));
+        return array('schema' => self::SCHEMA, 'pages' => $compiled, 'template_parts' => $parts, 'files' => $written, 'counts' => $builder->counts, 'looks' => $looks->looks(), 'icons' => $icons, 'photo_alts' => array_map(static fn(array $found): string => (string) array_key_first($found), array_filter($alts, static fn(array $found): bool => 1 === count($found))), 'diagnostics' => array_merge($diagnostics, $builder->diagnostics));
     }
 
     /**
@@ -279,6 +282,20 @@ final class OriginalHtmlSite
                 'part_attributes' => $page['part_attributes'],
             ),
         );
+    }
+
+    /** Every stylesheet of a page from the site's own files, in the page's order. @param array<string,string|null> $files */
+    private static function stylesheets(string $html, string $file, array $files, SiteAddresses $addresses): string
+    {
+        $css = '';
+        $tree = (new SourceTreeParser())->parse($html);
+        foreach ($tree['html']->findAll(static fn(SourceNode $node): bool => 'style' === $node->tag || ('link' === $node->tag && StyleTagScanner::isStylesheetRel((string) $node->attribute('rel')))) as $node) {
+            $media = trim((string) $node->attribute('media'));
+            $one = 'style' === $node->tag ? $node->text() : (string) ($files[$addresses->assetFile($addresses->resolve((string) $node->attribute('href'), $file)) ?? ''] ?? '');
+            $css .= ('' === $media || 'all' === strtolower($media) ? $one : '@media ' . $media . '{' . $one . '}') . "\n";
+        }
+
+        return $css;
     }
 
     /** Every script a page runs from the site's own files. @param array<string,string|null> $files */

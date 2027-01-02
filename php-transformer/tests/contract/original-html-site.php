@@ -207,4 +207,13 @@ try {
     $check(false, 'A site without a home page is refused.');
 } catch (InvalidArgumentException) {
 }
+$sample = static fn(string $css): array => (new OriginalHtmlSite())->compile(array(
+    'index.html' => '<html><head><style>' . $css . '</style></head><body><main><h1>One</h1><h2>Two</h2><a href="/">Go</a><input type="text"></main></body></html>',
+), array('asset_base' => '/a/'))['looks'];
+$looks = $sample(':root{--face:Georgia,serif}main{max-width:1080px;margin:auto;padding:0 24px}h1,h2{font:300 2rem var(--face)}a{background:blue;color:white;padding:8px 16px}a:hover{background:black}input{border:2px solid blue}');
+$check('font-family:Georgia,serif;font-weight:300' === $looks['heading'][0]['style'], 'Headings share family and weight without copying size.');
+$check(str_contains(implode(';', array_column($looks['width'], 'style')), 'max-width:1080px'), 'The centered wrapper supplies the width.');
+$check(in_array(':hover', array_column($looks['button'], 'state'), true) && isset($looks['field']), 'A filled link carries its hover and a field its border.');
+$check(array() === $sample('h1{font-weight:300}h2{font-weight:600}'), 'Tied heading styles and plain links leave the host defaults alone.');
+$check('font-family:serif;font-weight:350' === $sample('main{font-family:serif}main h1,main h2{font-weight:350}')['heading'][0]['style'], 'A heading inherits its family from a container.');
 echo "Original HTML site contract passed.\n";
