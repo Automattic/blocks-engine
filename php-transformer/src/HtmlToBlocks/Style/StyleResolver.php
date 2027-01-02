@@ -2750,8 +2750,9 @@ final class StyleResolver implements ElementPresentationResolver
             }
 
             $specificity = $this->cascade->specificity($rule['selector']);
+            $recipe = $recipeOrigins && $this->isClassRecipeSelector((string) $rule['selector']);
             foreach ( $rule['declarations'] as $property => $value ) {
-                if ($recipeOrigins) $recipes[$sequence + 1] = $this->isClassRecipeSelector((string) $rule['selector']);
+                if ($recipeOrigins) $recipes[$sequence + 1] = $recipe;
                 $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($cascade, (string) $property, (string) $value, false, $specificity, ++$sequence, $rule['layerRank'] ?? null);
             }
         }
@@ -2770,8 +2771,16 @@ final class StyleResolver implements ElementPresentationResolver
         // context rule. A context rule (`.header .label`) that only restates
         // that value changes nothing the element renders, so the recipe still
         // owns the property: every element with the class renders it alike.
+        // Only a property that a context rule wins asks for it.
         $recipeCascade = array();
-        if ( $recipeOrigins ) {
+        $contextWins = false;
+        foreach ( $recipeOrigins ? $cascade : array() as $property => $entry ) {
+            if ( "\0all" !== $property && ! $entry['inline'] && ! ($recipes[$entry['sequence']] ?? false) ) {
+                $contextWins = true;
+                break;
+            }
+        }
+        if ( $contextWins ) {
             $sequence = 0;
             foreach ( $rules as $rule ) {
                 if ( ( ! empty($rule['conditions']) && ! $this->cascade->conditionsApplyAtViewport($rule['conditions'], $viewportWidth) )
