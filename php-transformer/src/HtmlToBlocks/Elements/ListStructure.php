@@ -25,11 +25,13 @@ final class ListStructure
     /**
      * @param (Closure(): HtmlTransformerSession)|null $session The transform session, read once a document is bound.
      * @param (Closure(DOMElement, list<string>): array<string, list<string>>)|null $declaredValues Author values of properties at any viewport.
+     * @param (Closure(DOMElement): bool)|null $isEmptyVisualBox Whether an empty inline tag displays as a visible block.
      */
     public function __construct(
         private readonly SourceElementClassifier $sourceElementClassifier,
         private readonly ?Closure $session = null,
-        private readonly ?Closure $declaredValues = null
+        private readonly ?Closure $declaredValues = null,
+        private readonly ?Closure $isEmptyVisualBox = null
     ) {
     }
 
@@ -236,6 +238,17 @@ final class ListStructure
             // A paragraph the capture proves renders as its list item's own
             // text is the item's content, not structure inside it.
             $paragraph = $this->neutralItemParagraph($child);
+            // RichText removes empty format elements. A painted tag authored
+            // as a block needs its own block; inline decorations still belong
+            // in the list item's text.
+            if ( null !== $this->isEmptyVisualBox ) {
+                foreach ( SourceDom::elementElementChildren($paragraph ?? $child) as $element ) {
+                    if ( $this->sourceElementClassifier->isInlineContentElement(strtolower($element->tagName))
+                        && ! $element->hasChildNodes() && ($this->isEmptyVisualBox)($element) ) {
+                        return true;
+                    }
+                }
+            }
             $content = (null !== $paragraph ? $paragraph : $child)->cloneNode(true);
             if ( ! $content instanceof DOMElement ) {
                 continue;
