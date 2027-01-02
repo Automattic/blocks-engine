@@ -315,11 +315,11 @@ final class SourceCascade
         };
         $substituted = $inherited;
         foreach ( $inherited as $name => $value ) {
-            if ( isset($declared[$name]) || ! str_contains($value, 'var(') || ! preg_match_all('/var\(\s*(--[A-Za-z0-9_-]+)/', $value, $references) ) {
+            if ( isset($declared[$name]) || ! str_contains($value, 'var(') ) {
                 continue;
             }
             $shadowed = false;
-            foreach ( $references[1] as $reference ) {
+            foreach ( self::references($value) as $reference ) {
                 if ( isset($declared[$reference]) && trim($declared[$reference]) !== trim((string) ($inherited[$reference] ?? '')) ) {
                     $shadowed = true;
                     break;
@@ -335,6 +335,26 @@ final class SourceCascade
         }
 
         return $substituted;
+    }
+
+    /**
+     * The custom properties a value reads. Every element that declares one
+     * asks about the same inherited values.
+     *
+     * @return list<string>
+     */
+    private static function references(string $value): array
+    {
+        static $known = array();
+        if ( isset($known[$value]) ) {
+            return $known[$value];
+        }
+        if ( count($known) >= 4096 ) {
+            $known = array();
+        }
+        preg_match_all('/var\(\s*(--[A-Za-z0-9_-]+)/', $value, $references);
+
+        return $known[$value] = $references[1];
     }
 
     /**
