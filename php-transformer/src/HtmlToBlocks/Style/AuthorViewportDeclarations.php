@@ -638,7 +638,14 @@ final class AuthorViewportDeclarations
         $declaring = array();
         foreach ( $authorStyles->subjectRuleCandidates($element, attributeValues: true) as $rule ) {
             // Read the few requested keys first: most rules declare none.
-            if ( array() !== array_intersect_key($requested, $rule['declarations']) ) {
+            $declares = false;
+            foreach ( $properties as $property ) {
+                if ( isset($rule['declarations'][ $property ]) ) {
+                    $declares = true;
+                    break;
+                }
+            }
+            if ( $declares ) {
                 $declaring[] = array( $rule, array_intersect_key($rule['declarations'], $requested) );
             }
         }

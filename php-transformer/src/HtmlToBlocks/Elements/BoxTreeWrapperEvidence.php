@@ -2564,7 +2564,9 @@ final class BoxTreeWrapperEvidence
 
     private static function comparable(string $value): string
     {
-        return strtolower(trim((string) preg_replace('/\s*,\s*/', ',', trim($value))));
+        $value = trim($value);
+
+        return strtolower(str_contains($value, ',') ? trim((string) preg_replace('/\s*,\s*/', ',', $value)) : $value);
     }
 
     /**

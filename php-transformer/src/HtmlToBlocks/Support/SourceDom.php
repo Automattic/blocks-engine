@@ -1185,7 +1185,12 @@ final class SourceDom
      */
     public static function tokens(string $value): array
     {
-        return preg_split('/\s+/', trim($value)) ?: array();
+        $value = trim($value);
+        // Most attributes asked about are absent or a single word.
+        if ( strlen($value) === strcspn($value, " \t\n\r\f\v") ) {
+            return array( $value );
+        }
+        return preg_split('/\s+/', $value) ?: array();
     }
 
     /**

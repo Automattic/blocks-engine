@@ -197,7 +197,7 @@ final class CssValueInspector
 
     public static function withoutImportant(string $value): string
     {
-        return trim(preg_replace('/\s*!\s*important\s*$/i', '', $value) ?? $value);
+        return trim(str_contains($value, '!') ? preg_replace('/\s*!\s*important\s*$/i', '', $value) ?? $value : $value);
     }
 
     /**
@@ -231,7 +231,7 @@ final class CssValueInspector
 
     public static function isImportant(string $value): bool
     {
-        return 1 === preg_match('/\s*!\s*important\s*$/i', $value);
+        return str_contains($value, '!') && 1 === preg_match('/\s*!\s*important\s*$/i', $value);
     }
 
     /** @see RenderEquivalentMarkup::isZeroLength() */
