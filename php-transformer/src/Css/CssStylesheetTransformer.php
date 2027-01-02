@@ -3026,7 +3026,8 @@ final class CssStylesheetTransformer
 
     private static function firstSignificantCharacter(string $value): string
     {
-        return substr(ltrim(CssSyntaxScanner::withoutComments($value), " \t\n\r\f"), 0, 1);
+        if ( str_contains($value, '/*') ) $value = CssSyntaxScanner::withoutComments($value);
+        return $value[ strspn($value, " \t\n\r\f") ] ?? '';
     }
 
     private static function atRuleName(string $prelude): string

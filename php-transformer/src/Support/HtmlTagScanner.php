@@ -10,6 +10,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\Support;
  */
 final class HtmlTagScanner
 {
+    private const SPACE = " \t\n\r\v\f";
+
     /** @var array<string,array<string,array>>|null */
     private static ?array $documents = null;
 
@@ -45,36 +47,33 @@ final class HtmlTagScanner
         $offset = 0;
         if (str_starts_with(ltrim($tag), '<')) {
             $offset = (int) strpos($tag, '<') + 1;
-            while ($offset < $length && ctype_space($tag[$offset])) ++$offset;
+            $offset += strspn($tag, self::SPACE, $offset);
             if ($offset < $length && '/' === $tag[$offset]) ++$offset;
-            while ($offset < $length && !ctype_space($tag[$offset]) && !in_array($tag[$offset], array('>', '/'), true)) ++$offset;
+            $offset += strcspn($tag, self::SPACE . '>/', $offset);
         }
         $attributes = array();
         while ($offset < $length) {
-            while ($offset < $length && ctype_space($tag[$offset])) ++$offset;
-            if ($offset >= $length || '>' === $tag[$offset] || '/' === $tag[$offset]) break;
-            $start = $offset;
-            while ($offset < $length && !ctype_space($tag[$offset]) && !in_array($tag[$offset], array('=', '>', '/', '"', "'", '<'), true)) ++$offset;
-            if ($start === $offset) break;
-            $name = strtolower(substr($tag, $start, $offset - $start));
-            while ($offset < $length && ctype_space($tag[$offset])) ++$offset;
+            $offset += strspn($tag, self::SPACE, $offset);
+            $run = strcspn($tag, self::SPACE . '=>/"\'<', $offset);
+            if (0 === $run) break;
+            $name = strtolower(substr($tag, $offset, $run));
+            $offset += $run;
+            $offset += strspn($tag, self::SPACE, $offset);
             $value = '';
             if ($offset < $length && '=' === $tag[$offset]) {
                 ++$offset;
-                while ($offset < $length && ctype_space($tag[$offset])) ++$offset;
+                $offset += strspn($tag, self::SPACE, $offset);
                 if ($offset >= $length) break;
-                if (in_array($tag[$offset], array('"', "'"), true)) {
-                    $quote = $tag[$offset++]; $start = $offset;
-                    while ($offset < $length && $tag[$offset] !== $quote) ++$offset;
-                    if ($offset >= $length) break;
-                    $value = substr($tag, $start, $offset - $start); ++$offset;
+                if ('"' === $tag[$offset] || "'" === $tag[$offset]) {
+                    $end = strpos($tag, $tag[$offset], $offset + 1);
+                    if (false === $end) break;
+                    $value = substr($tag, $offset + 1, $end - $offset - 1);
+                    $offset = $end + 1;
                 } else {
-                    $start = $offset;
-                    while ($offset < $length && !ctype_space($tag[$offset]) && '>' !== $tag[$offset]) {
-                        if (in_array($tag[$offset], array('"', "'", '<'), true)) break 2;
-                        ++$offset;
-                    }
-                    $value = substr($tag, $start, $offset - $start);
+                    $run = strcspn($tag, self::SPACE . '>', $offset);
+                    $value = substr($tag, $offset, $run);
+                    if ($run !== strcspn($value, '"\'<')) break;
+                    $offset += $run;
                 }
             }
             if (!isset($attributes[$name]) && !HtmlAttributeName::isIntegerKey($name)) $attributes[$name] = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');

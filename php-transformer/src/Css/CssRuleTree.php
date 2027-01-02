@@ -81,7 +81,10 @@ final class CssRuleTree
         if (isset($this->tails[$scope])) $this->rules[$this->tails[$scope] + 3] = $index;
         else $this->heads[$scope] = $index;
         $this->tails[$scope] = $index;
-        array_push($this->rules, $start, $boundary, $end, -1);
+        $this->rules[] = $start;
+        $this->rules[] = $boundary;
+        $this->rules[] = $end;
+        $this->rules[] = -1;
     }
 
     /** Whole strings, comments and balanced groups at top level, with the inert text between them. */

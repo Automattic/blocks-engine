@@ -83,10 +83,9 @@ final class CssValueSplitter
             if ( $splitWhitespace ) {
                 return preg_split('/[ \t\n\r\0\x0B]+/', $input, -1, PREG_SPLIT_NO_EMPTY) ?: array();
             }
-            if ( 1 === count($delimiters) ) {
-                return explode($delimiters[0], $input);
-            }
+            return explode($delimiters[0], str_replace($delimiters, $delimiters[0], $input));
         }
+        $comments = str_contains($input, '/*');
         $parts  = array();
         $buffer = '';
         $state  = CssSyntaxScanner::state();
@@ -99,6 +98,12 @@ final class CssValueSplitter
                     $buffer .= substr($input, $offset, $end - $offset);
                 }
                 $offset = $end;
+                continue;
+            }
+            // Square brackets do not shield a delimiter, and a comment in a group is still replaced.
+            if ( ! $comments && str_contains('("\'', $input[$offset]) && self::outsideGroups($state) && null !== ( $close = CssSyntaxScanner::wholeGroupEnd($input, $offset) ) ) {
+                $buffer .= substr($input, $offset, $close + 1 - $offset);
+                $offset = $close + 1;
                 continue;
             }
             $wasComment = $state['comment'];

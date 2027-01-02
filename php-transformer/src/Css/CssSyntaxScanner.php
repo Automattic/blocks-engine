@@ -315,6 +315,12 @@ final class CssSyntaxScanner
             || 1 === preg_match('~^(?:[^\\\\"\'/()[\]]++|/(?!\*)|' . self::WHOLE_GROUP . ')*+$~D', $value);
     }
 
+    /** Offset of the last byte of the whole group at $open, or null when the scanner has to read it unit by unit. */
+    public static function wholeGroupEnd(string $value, int $open): ?int
+    {
+        return 1 === preg_match('~\G' . self::WHOLE_GROUP . '~', $value, $group, 0, $open) ? $open + strlen($group[0]) - 1 : null;
+    }
+
     /**
      * Offset of the `)`, `]` or quote closing the group opened at $open, or
      * null when it never closes. Strings, comments, escapes and unquoted
@@ -324,8 +330,9 @@ final class CssSyntaxScanner
      */
     public static function matchingClose(string $value, int $open): ?int
     {
-        if ( 1 === preg_match('~\G' . self::WHOLE_GROUP . '~', $value, $group, 0, $open) ) {
-            return $open + strlen($group[0]) - 1;
+        $end = self::wholeGroupEnd($value, $open);
+        if ( null !== $end ) {
+            return $end;
         }
         $state = self::state();
         $length = strlen($value);
