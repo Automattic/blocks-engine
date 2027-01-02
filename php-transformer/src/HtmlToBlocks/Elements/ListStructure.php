@@ -263,7 +263,7 @@ final class ListStructure
             // need separate block carriers rather than one RichText value. A
             // text node is not a separate carrier: splitting it out would
             // manufacture a paragraph and change the authored structure.
-            if ( $this->laysOutChildren($child) && $this->hasMultipleElementChildren($content) ) {
+            if ( null === $paragraph && $this->hasSeparateInlineLayoutItems($child) ) {
                 return true;
             }
 
@@ -321,11 +321,46 @@ final class ListStructure
         return true;
     }
 
-    private function hasMultipleElementChildren(DOMElement $item): bool
+    private function hasSeparateInlineLayoutItems(DOMElement $item): bool
     {
-        $count = 0;
+        if ( null === $this->declaredValues ) {
+            return false;
+        }
+        $children = array();
         foreach ( $item->childNodes as $child ) {
-            if ( $child instanceof DOMElement && ++$count > 1 ) {
+            if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array( 'ul', 'ol', 'menu', 'br' ), true) ) {
+                $children[] = $child;
+            } elseif ( $child instanceof DOMText && '' !== trim($child->data) ) {
+                return false;
+            }
+        }
+        if ( count($children) < 2 ) {
+            return false;
+        }
+        $layout = ($this->declaredValues)($item, array( 'display', 'flex-direction', 'flex-flow', 'flex-wrap' ));
+        $display = array_map(CssValueInspector::comparable(...), $layout['display'] ?? array());
+        $grid = array_intersect($display, array( 'grid', 'inline-grid', 'block grid', 'inline grid' ));
+        $flex = array_intersect($display, array( 'flex', 'inline-flex', 'block flex', 'inline flex' ));
+        // Stay conservative when the authored flex direction stacks items
+        // or the author allows them to wrap into a stack.
+        $flow = array_merge($layout['flex-direction'] ?? array(), $layout['flex-flow'] ?? array(), $layout['flex-wrap'] ?? array());
+        $mayStack = array_filter($flow, static fn (string $value): bool => 1 === preg_match('/\b(?:column|wrap)(?:-reverse)?\b/i', CssValueInspector::withoutImportant($value)));
+        if ( array() === $grid && ( array() === $flex || array() !== $mayStack ) ) {
+            return false;
+        }
+
+        $count = 0;
+        foreach ( $children as $child ) {
+            if ( $child->hasAttribute('hidden') || ! $child->hasChildNodes() ) {
+                // Painted empty leaves already have their own lowering path.
+                continue;
+            }
+            $box = ($this->declaredValues)($child, array( 'position', 'display' ));
+            if ( array_intersect(array_map(CssValueInspector::comparable(...), $box['position'] ?? array()), array( 'absolute', 'fixed' ) )
+                || array_intersect(array_map(CssValueInspector::comparable(...), $box['display'] ?? array()), array( 'none', 'contents' ) ) ) {
+                continue;
+            }
+            if ( ++$count > 1 ) {
                 return true;
             }
         }
