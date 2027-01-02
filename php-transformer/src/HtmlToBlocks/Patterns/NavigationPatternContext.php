@@ -79,8 +79,9 @@ final class NavigationPatternContext
     }
 
     /**
-     * Keep competing captured rules on the same box. If any class controls
-     * item layout, leave the entire set on the list item Core adds.
+     * Keep competing captured rules on the same box. A focus outline does
+     * not affect layout and belongs on the link with its padding. If a rule
+     * needs the item for layout, leave the set on the list item Core adds.
      *
      * @param list<string> $classes
      * @return list<string>
@@ -105,7 +106,7 @@ final class NavigationPatternContext
                         continue;
                     }
                     if ('display' === $property && in_array(CssValueInspector::comparable($value), array('flex', 'inline-flex', 'block', 'inline-block'), true)) continue;
-                    if (1 === preg_match('/^(?:border|background|box-shadow|font|color|white-space|text-decoration|transition|min-height|align-items)(?:-|$)/', $property)) continue;
+                    if (1 === preg_match('/^(?:border|background|box-shadow|outline|font|color|white-space|text-decoration|transition|min-height|align-items)(?:-|$)/', $property)) continue;
                     return array();
                 }
             }
