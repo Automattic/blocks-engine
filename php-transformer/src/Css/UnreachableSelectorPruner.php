@@ -55,9 +55,13 @@ final class UnreachableSelectorPruner
     private \stdClass $evidenceChunks;
     /** @var array<string, bool> */
     private array $typeNamed = array();
+    /** @var array<array-key, true>|null */
+    private ?array $lowercaseWords = null;
     /** @var array<string, bool> */
     private array $evidenceContains = array();
     private ?UnusedCustomPropertyPruner $propertyPruner = null;
+    /** Whether the evidence holds a complete source document, which can prove that a type is absent. */
+    private readonly bool $judgesTypes;
     /** Whether any document of the site asks for a password, so that a page may sign in. */
     public readonly bool $hasPasswordField;
 
@@ -66,21 +70,22 @@ final class UnreachableSelectorPruner
      * @param bool $pruneTypes Whether evidence still describes source (not converted) element types.
      * @param list<string>|null $stylesheets Whole-site author styles, including inline sheets; null disables property pruning.
      */
-    public function __construct(array $texts, private bool $pruneTypes = false, ?array $stylesheets = null)
+    public function __construct(array $texts, bool $pruneTypes = false, ?array $stylesheets = null)
     {
         $this->evidenceText = implode("\n", $texts);
         $this->evidenceTexts = $texts;
         $this->evidenceChunks = new \stdClass();
         // Source documents that are not WordPress output never receive
         // WordPress's runtime state classes before conversion.
-        if ($pruneTypes && 1 === preg_match('/<html\b/i', $this->evidenceText)) $this->wordPressStates = 1 === preg_match(self::WORDPRESS_OUTPUT, $this->evidenceText);
+        $this->judgesTypes = $pruneTypes && 1 === preg_match('/<html\b/i', $this->evidenceText);
+        if ($this->judgesTypes) $this->wordPressStates = 1 === preg_match(self::WORDPRESS_OUTPUT, $this->evidenceText);
         $prefixes = $markup = array();
         foreach ($texts as $text) {
             // Set keys in place: a property union (`+=`) copies the whole set per text.
             $named = self::withoutMarkupNames($text);
-            if (preg_match_all('/[\w-]+/', $named, $matches)) foreach (array_flip($matches[0]) as $token => $_) $this->live[$token] = true;
-            if ($named !== $text && preg_match_all('/[\w-]+/', $text, $matches)) foreach (array_flip($matches[0]) as $token => $_) $markup[$token] = true;
-            if (preg_match_all('/[A-Za-z][\w-]*[-_](?=["\'`$+])/', $text, $matches)) $prefixes += array_fill_keys($matches[0], true);
+            foreach (self::words($named) as $token => $_) $this->live[$token] = true;
+            if ($named !== $text) foreach (self::words($text) as $token => $_) $markup[$token] = true;
+            $prefixes += self::prefixes($text);
         }
         $this->livePrefixes = array_keys($prefixes);
         $this->hasPasswordField = isset($this->live['password']) && 1 === preg_match('/<input\b[^>]*\btype\s*=\s*["\']?password\b/i', $this->evidenceText);
@@ -95,6 +100,45 @@ final class UnreachableSelectorPruner
         // Readers are judged with the most conservative arm pruning (IDs kept).
         if (null !== $stylesheets) $this->propertyPruner = new UnusedCustomPropertyPruner($this->reachableStylesheets($stylesheets), $texts);
     }
+
+    /**
+     * The distinct runs of letters, digits, `_` and `-` in a text, as keys.
+     *
+     * @return array<array-key, int>
+     */
+    private static function words(string $text): array
+    {
+        static $separators = null;
+        $separators ??= (string) preg_replace('/[\w-]+/', '', implode('', array_map(chr(...), range(0, 255))));
+        $words = array_flip(explode(' ', strtr($text, $separators, str_repeat(' ', strlen($separators)))));
+        unset($words['']);
+        return $words;
+    }
+
+    /**
+     * The names a string or template literal may go on from, as keys: words
+     * that end in a dash or underscore before a quote, `$` or `+`. Few do, so
+     * look for that ending and read the word before it.
+     *
+     * @return array<string, true>
+     */
+    private static function prefixes(string $text): array
+    {
+        $prefixes = array();
+        preg_match_all('/[-_](?=["\'`$+])/', $text, $endings, PREG_OFFSET_CAPTURE);
+        $read = 0;
+        foreach ($endings[0] as [, $offset]) {
+            // The word starts after the last other byte, and never before the previous ending.
+            $window = substr($text, $read, $offset + 1 - $read);
+            $word = substr($window, strlen($window) - strspn(strrev($window), self::WORD_BYTES));
+            $name = substr($word, strspn($word, '0123456789_-'));
+            if ('' !== $name) $prefixes[$name] = true;
+            $read = $offset + 1;
+        }
+        return $prefixes;
+    }
+
+    private const WORD_BYTES = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
 
     /**
      * Judges selectors against one complete document alone. Its markup already
@@ -219,7 +263,21 @@ final class UnreachableSelectorPruner
         return array_map(static fn (string $css): string => $reachable[$css], array_values($stylesheets));
     }
 
+    /**
+     * Stylesheets without their unreachable arms, by text. Judging which
+     * custom properties are read needs them before the sheets themselves are
+     * pruned. The evidence never changes; a page's own sheets go with its clone.
+     *
+     * @var array<string, string>
+     */
+    private array $withoutArms = array();
+
     private function withoutUnreachableArms(string $css, bool $preserveIds): string
+    {
+        return $this->withoutArms[(int) $preserveIds . ':' . hash('xxh128', $css)] ??= $this->removeUnreachableArms($css, $preserveIds);
+    }
+
+    private function removeUnreachableArms(string $css, bool $preserveIds): string
     {
         $pruned = (new CssStylesheetTransformer())->transformStyleRules($css, function (string $prelude, string $body) use ($preserveIds): string {
             $arms = CssStylesheetTransformer::splitSelectorList($prelude);
@@ -284,7 +342,7 @@ final class UnreachableSelectorPruner
         // Only the source-side pass opts into type pruning. After conversion,
         // native block wrappers may legitimately introduce new element types.
         // Fragments do not prove absence outside their supplied subtree.
-        if ($this->pruneTypes && !str_contains($selector, 'BEESC') && preg_match('/<html\b/i', $this->evidenceText)) {
+        if ($this->judgesTypes && !str_contains($selector, 'BEESC')) {
             $host = CssSelectorMatcher::pseudoElementHost($selector);
             $parsed = CssSelectorMatcher::parse($host['selector'] ?? $selector);
             if ($parsed['supported']) {
@@ -312,7 +370,7 @@ final class UnreachableSelectorPruner
                 // Custom data/ARIA attributes have no implicit browser state;
                 // runtime and metadata mentions (including constructed prefixes)
                 // conservatively keep them live. Never inspect :not() arguments.
-                if ($this->pruneTypes && preg_match('/<html\b/i', $this->evidenceText)) {
+                if ($this->judgesTypes) {
                     $attribute = CssSelectorMatcher::parse('*' . substr($selector, $i, $close - $i + 1));
                     foreach ($attribute['compounds'][0]['attributes'] ?? array() as $requirement) {
                         $name = strtolower($requirement['name']);
@@ -347,7 +405,14 @@ final class UnreachableSelectorPruner
      */
     private function typeNamed(string $type): bool
     {
-        return $this->typeNamed[$type = strtolower($type)] ??= 1 === preg_match('/(?<![\w-])' . preg_quote($type, '/') . '(?![\w-])/i', $this->evidenceText);
+        $type = strtolower($type);
+        if (isset($this->typeNamed[$type])) return $this->typeNamed[$type];
+        // Every word of the evidence is live, as a name or as markup.
+        if (strlen($type) === strspn($type, 'abcdefghijklmnopqrstuvwxyz0123456789_-')) {
+            $this->lowercaseWords ??= array_change_key_case($this->live, CASE_LOWER);
+            return $this->typeNamed[$type] = isset($this->lowercaseWords[$type]);
+        }
+        return $this->typeNamed[$type] = 1 === preg_match('/(?<![\w-])' . preg_quote($type, '/') . '(?![\w-])/i', $this->evidenceText);
     }
 
     /**

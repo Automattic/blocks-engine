@@ -11,6 +11,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructu
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
+use function count;
+use function in_array;
+
 final class SourceElementDescription
 {
     public function __construct(

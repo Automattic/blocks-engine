@@ -445,6 +445,10 @@ final class NavigationContainerHostScope
         $start = 0;
         $length = strlen($selector);
         for ( $i = 0; $i < $length; ++$i ) {
+            $i += strcspn($selector, "\\()[]>+~ \t\n\r\v\f", $i);
+            if ( $i >= $length ) {
+                break;
+            }
             $char = $selector[$i];
             if ( '\\' === $char ) {
                 ++$i;

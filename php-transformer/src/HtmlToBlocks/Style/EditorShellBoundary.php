@@ -222,6 +222,11 @@ final class EditorShellBoundary
         $step = null;
         $state = CssSyntaxScanner::state();
         for ( $index = 0, $length = strlen($selector); $index < $length; $index = $next ) {
+            // Only a combinator or a space outside of any group is a step.
+            $next = CssSyntaxScanner::inertEnd($selector, $index, $state, ">+~ \t\n\r\f\v");
+            if ( $next > $index ) {
+                continue;
+            }
             $next = CssSyntaxScanner::consume($selector, $index, $state);
             if ( null === $next ) {
                 return null;

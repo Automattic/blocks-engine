@@ -3,6 +3,11 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function strlen;
+
 /** Lossless, rule-local selector factoring at the projection serialization boundary. */
 final class CssSelectorListCompactor
 {

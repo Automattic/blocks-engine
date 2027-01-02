@@ -23,6 +23,12 @@ use DOMNode;
 use DOMText;
 use WeakMap;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /**
  * The engine's shared DOM reading vocabulary.
  *
@@ -996,19 +1002,18 @@ final class SourceDom
     {
         $parts = array();
         $current = $element;
-        while ( $current instanceof DOMElement && 'body' !== strtolower($current->tagName) ) {
-            $tagName = strtolower($current->tagName);
+        while ( $current instanceof DOMElement && 'body' !== ( $tagName = strtolower($current->tagName) ) ) {
             $index = 1;
-            for ( $sibling = $current->previousSibling; $sibling instanceof DOMNode; $sibling = $sibling->previousSibling ) {
-                if ( $sibling instanceof DOMElement && strtolower($sibling->tagName) === $tagName ) {
+            for ( $sibling = $current->previousElementSibling; null !== $sibling; $sibling = $sibling->previousElementSibling ) {
+                if ( strtolower($sibling->tagName) === $tagName ) {
                     ++$index;
                 }
             }
-            array_unshift($parts, $tagName . ':nth-of-type(' . $index . ')');
-            $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null;
+            $parts[] = $tagName . ':nth-of-type(' . $index . ')';
+            $current = $current->parentNode;
         }
 
-        return implode(' > ', $parts);
+        return implode(' > ', array_reverse($parts));
     }
 
     /**
@@ -1185,7 +1190,15 @@ final class SourceDom
      */
     public static function tokens(string $value): array
     {
-        return preg_split('/\s+/', trim($value)) ?: array();
+        $value = trim($value);
+        // Most attributes asked about are absent or a single word.
+        if ( strlen($value) === strcspn($value, " \t\n\r\f\v") ) {
+            return array( $value );
+        }
+        if ( ! str_contains($value, '  ') && strlen($value) === strcspn($value, "\t\n\r\f\v") ) {
+            return explode(' ', $value);
+        }
+        return preg_split('/\s+/', $value) ?: array();
     }
 
     /**
@@ -1972,8 +1985,8 @@ final class SourceDom
      */
     public static function hasAncestorTag(DOMElement $element, array $tagNames): bool
     {
-        for ( $node = $element->parentNode; $node instanceof DOMElement && 'body' !== strtolower($node->tagName); $node = $node->parentNode ) {
-            if ( in_array(strtolower($node->tagName), $tagNames, true) ) {
+        for ( $node = $element->parentNode; $node instanceof DOMElement && 'body' !== ( $tag = strtolower($node->tagName) ); $node = $node->parentNode ) {
+            if ( in_array($tag, $tagNames, true) ) {
                 return true;
             }
         }

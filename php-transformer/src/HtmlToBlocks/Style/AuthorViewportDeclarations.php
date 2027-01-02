@@ -8,7 +8,6 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
@@ -22,20 +21,11 @@ use DOMElement;
  */
 final class AuthorViewportDeclarations
 {
-    /** @var list<array<string, mixed>> */
-    private array $ruleSource = array();
-    /** @var array<string, array<string, mixed>> Parsed selectors of the rule source. */
-    private array $parsedBySelector = array();
-    /** @var array<string, list<string>> The distinct condition lists of the rule source. */
-    private array $conditionLists = array();
-    /** @var array<string, list<array{conditions: string, rule: array<string, mixed>}>> The rules of the source by pseudo-element ('' for the element itself), each with its key in {@see self::$conditionLists}. */
-    private array $rulesByPseudo = array();
-    /** @var array<string, array<string, true>> The keys of the condition lists that hold, by the set they form. */
-    private array $holding = array();
-    /** @var array<string, string> The key in {@see self::$holding} of each viewport asked about. */
-    private array $holdingByViewport = array();
-    /** @var array<string, array<string, array{index: array<string, mixed>, collection: string}>> */
-    private array $declaring = array();
+    /** Rule sets kept at once: the resting rules, and those of a runtime state. */
+    private const MAX_RULE_SETS = 2;
+
+    /** @var list<array{source: list<array<string, mixed>>, queries: ContainerStyleQueries, rules: AuthorViewportRules}> The rule sets read, the latest first. */
+    private array $ruleSets = array();
     /** @var list<array<string, mixed>>|null */
     private ?array $breakpointSource = null;
     /** @var list<float> */
@@ -347,11 +337,8 @@ final class AuthorViewportDeclarations
     {
         $authorStyles = $this->session->authorStyleAnalysis();
         $styleRules = array() === $stateClasses ? $authorStyles->styleRules() : $authorStyles->stateStyleRules();
-        if ( $excludeCaptureDisclosure ) {
-            $styleRules = array_values(array_filter($styleRules, static fn (array $rule): bool => empty($rule['capture_only'])));
-        }
-        $declaring = $this->rulesDeclaring($this->conditionsHolding($styleRules, $viewportWidth, $viewportHeight), $properties, $pseudoElement);
-        $parsedBySelector = $this->parsedBySelector;
+        $ruleSet = $this->ruleSet($styleRules);
+        $declaring = $ruleSet->declaring($ruleSet->conditionsHolding($viewportWidth, $viewportHeight), $properties, $pseudoElement, $excludeCaptureDisclosure);
         $selectorCache = $authorStyles->selectorMatchCache();
         if ( array() !== $stateClasses ) {
             $selectorCache = new CssSelectorMatchCache();
@@ -360,8 +347,8 @@ final class AuthorViewportDeclarations
         // Only rules one of whose selectors' subject the element could match
         // are matched; every other rule is a supported non-match (#6752).
         $rules = $selectorCache->styleRuleCandidates($element, $declaring['collection'], $declaring['index']);
-        $matches = static function (string $selector) use ($element, $selectorCache, $parsedBySelector, $excludeSelector): bool {
-            $match = $selectorCache->matches($element, $selector, $parsedBySelector[ $selector ] ?? array());
+        $matches = static function (string $selector) use ($element, $selectorCache, $ruleSet, $excludeSelector): bool {
+            $match = $selectorCache->matches($element, $selector, $ruleSet->parsedSelector($selector));
 
             return ( $match['supported'] ?? false ) && ( $match['matches'] ?? false )
                 && ( null === $excludeSelector || ! $excludeSelector($selector) );
@@ -638,7 +625,14 @@ final class AuthorViewportDeclarations
         $declaring = array();
         foreach ( $authorStyles->subjectRuleCandidates($element, attributeValues: true) as $rule ) {
             // Read the few requested keys first: most rules declare none.
-            if ( array() !== array_intersect_key($requested, $rule['declarations']) ) {
+            $declares = false;
+            foreach ( $properties as $property ) {
+                if ( isset($rule['declarations'][ $property ]) ) {
+                    $declares = true;
+                    break;
+                }
+            }
+            if ( $declares ) {
                 $declaring[] = array( $rule, array_intersect_key($rule['declarations'], $requested) );
             }
         }
@@ -810,166 +804,33 @@ final class AuthorViewportDeclarations
      */
     public function distinctWidths(array $widths): array
     {
-        $styleRules = $this->session->authorStyleAnalysis()->styleRules();
+        $ruleSet = $this->ruleSet($this->session->authorStyleAnalysis()->styleRules());
         $distinct = array();
         foreach ( $widths as $width ) {
-            $distinct[ $this->conditionsHolding($styleRules, $width) ] ??= $width;
+            $distinct[ $ruleSet->conditionsHolding($width) ] ??= $width;
         }
 
         return array_values($distinct);
     }
 
     /**
-     * The key in {@see self::$holding} of the author conditions that hold at
-     * one viewport.
-     *
-     * Which rules apply depends only on the stylesheet and those conditions,
-     * never on the element being resolved. Callers sample both sides of every
-     * breakpoint, and most neighbouring widths hold the same conditions, so
-     * what is built from the rules is shared by all of them.
+     * A rule set read once: callers alternate between the resting rules and
+     * those of a runtime state, so both are kept. Which conditions hold also
+     * rests on the document's container style queries.
      *
      * @param list<array<string, mixed>> $styleRules
      */
-    private function conditionsHolding(array $styleRules, float $viewportWidth, ?float $viewportHeight = null): string
+    private function ruleSet(array $styleRules): AuthorViewportRules
     {
-        if ( $styleRules !== $this->ruleSource ) {
-            $this->readRules($styleRules);
-        }
-        $viewport = self::viewportKey($viewportWidth, $viewportHeight);
-        if ( isset($this->holdingByViewport[ $viewport ]) ) {
-            return $this->holdingByViewport[ $viewport ];
-        }
-        $holding = array();
-        foreach ( $this->conditionLists as $key => $conditions ) {
-            if ( array() === $conditions || $this->cascade->conditionsApplyAtViewport($conditions, $viewportWidth, $viewportHeight) ) {
-                $holding[ $key ] = true;
+        $queries = $this->session->sourceStyleResolutionState()->containerStyleQueries();
+        foreach ( $this->ruleSets as $read ) {
+            if ( $read['queries'] === $queries && $read['source'] === $styleRules ) {
+                return $read['rules'];
             }
         }
-        $set = implode("\1", array_keys($holding));
-        $this->holding[ $set ] = $holding;
+        $rules = new AuthorViewportRules($styleRules, $this->cascade);
+        $this->ruleSets = array_slice(array( array( 'source' => $styleRules, 'queries' => $queries, 'rules' => $rules ), ...$this->ruleSets ), 0, self::MAX_RULE_SETS);
 
-        return $this->holdingByViewport[ $viewport ] = $set;
-    }
-
-    /**
-     * Read a rule set once for every viewport: its resting rules in cascade
-     * order, those of its `::before` and `::after` boxes, and its conditions.
-     *
-     * @param list<array<string, mixed>> $styleRules
-     */
-    private function readRules(array $styleRules): void
-    {
-        $this->ruleSource = $styleRules;
-        $this->parsedBySelector = array();
-        $this->conditionLists = array();
-        $this->rulesByPseudo = array();
-        $this->holding = array();
-        $this->holdingByViewport = array();
-        $this->declaring = array();
-        foreach ( $styleRules as $rule ) {
-            $selectors = array();
-            foreach ( ArrayField::array($rule, 'selectors') as $record ) {
-                $selector = (string) ( $record['selector'] ?? '' );
-                // Interaction states and generated content are not the
-                // resting element, as in the source-style collections.
-                if ( '' === $selector ) {
-                    continue;
-                }
-                if ( StyleResolver::selectorCarriesPseudoState($selector) ) {
-                    // A resting `::before`/`::after` rule styles that generated
-                    // box: it is kept apart, matched through its host. All its
-                    // competitors carry the same pseudo-element, so the host's
-                    // specificity orders them the same.
-                    $host = \Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::pseudoElementHost($selector);
-                    if ( null !== $host && self::canMatch($host['parsed']) && ! StyleResolver::selectorCarriesPseudoState($host['selector']) ) {
-                        $selectors[ strtolower(ltrim($host['suffix'], ':')) ][] = $host['selector'];
-                        $this->parsedBySelector[ $host['selector'] ] ??= $host['parsed'];
-                    }
-                    continue;
-                }
-                $parsed = ArrayField::array($record, 'parsed');
-                if ( self::canMatch($parsed) ) {
-                    $selectors[''][] = $selector;
-                    $this->parsedBySelector[ $selector ] ??= $parsed;
-                }
-            }
-            // The author analysis keeps at-rule preludes verbatim, so a
-            // comment written before `@media` travels with the condition
-            // (`/* tablet */ @media(max-width:1300px)`); the viewport
-            // evaluator reads the at-rule itself.
-            $conditions = array();
-            foreach ( ArrayField::array($rule, 'conditions') as $condition ) {
-                $condition = trim((string) preg_replace('#/\*.*?\*/#s', '', (string) $condition));
-                if ( '' !== $condition ) {
-                    $conditions[] = $condition;
-                }
-            }
-            $key = implode("\0", $conditions);
-            $this->conditionLists[ $key ] = $conditions;
-            foreach ( $selectors as $pseudoElement => $list ) {
-                // Its conditions are read by key, so the kept rule carries none.
-                $this->rulesByPseudo[ $pseudoElement ][] = array( 'conditions' => $key, 'rule' => array(
-                    'selectors' => $list,
-                    'declarations' => ArrayField::array($rule, 'declarations'),
-                    'conditions' => array(),
-                    'layer' => $rule['layer'] ?? null,
-                ) );
-            }
-        }
-    }
-
-    /**
-     * Whether the matcher can read the selector. One it cannot would stand in
-     * every element's candidates, and match none.
-     *
-     * @param array<string, mixed> $parsed
-     */
-    private static function canMatch(array $parsed): bool
-    {
-        return ( $parsed['supported'] ?? false ) && null === ( $parsed['pseudo_state_suffix_span'] ?? null );
-    }
-
-    /**
-     * The rules under the conditions that hold which declare at least one
-     * requested property.
-     *
-     * A rule declaring none of them cannot contribute a fact, so matching its
-     * selectors against every element asked about is wasted work. Callers ask
-     * about a handful of fixed property sets, so each filtered list is built
-     * once per rule set, conditions and property set, with a subject index so
-     * an element is matched only against the rules it could match.
-     *
-     * @param list<string> $properties
-     * @return array{index: array<string, mixed>, collection: string}
-     */
-    private function rulesDeclaring(string $holdingKey, array $properties, string $pseudoElement): array
-    {
-        $set = $pseudoElement . "\1" . implode("\0", $properties);
-        if ( isset($this->declaring[ $holdingKey ][ $set ]) ) {
-            return $this->declaring[ $holdingKey ][ $set ];
-        }
-        $requested = array_flip($properties);
-        $holding = $this->holding[ $holdingKey ];
-        $rules = array();
-        foreach ( $this->rulesByPseudo[ $pseudoElement ] ?? array() as [ 'conditions' => $conditions, 'rule' => $rule ] ) {
-            if ( isset($holding[ $conditions ]) && array() !== array_intersect_key($requested, $rule['declarations']) ) {
-                $rules[] = $rule;
-            }
-        }
-
-        return $this->declaring[ $holdingKey ][ $set ] = array(
-            'index' => CssSubjectIndex::buildForSelectorLists(
-                $rules,
-                fn(array $rule): array => array_map(fn(string $selector): array => $this->parsedBySelector[ $selector ] ?? array(), $rule['selectors']),
-                attributeValues: true
-            ),
-            'collection' => CssSelectorMatchCache::uniqueCandidateCollection('author-viewport'),
-        );
-    }
-
-    /** Width-only evaluations must not share rules with known-height evaluations. */
-    private static function viewportKey(float $viewportWidth, ?float $viewportHeight): string
-    {
-        return null === $viewportHeight ? (string) $viewportWidth : $viewportWidth . 'x' . $viewportHeight;
+        return $rules;
     }
 }

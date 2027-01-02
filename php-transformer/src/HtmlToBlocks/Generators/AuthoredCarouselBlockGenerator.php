@@ -3954,7 +3954,8 @@ JS;
         $list = null;
         $items = array();
         foreach ( $root->getElementsByTagName('*') as $candidate ) {
-            if ( ! $candidate instanceof DOMElement || ! $this->sourceElementClassifier->isCarouselList($candidate) || $this->sourceElementClassifier->isExpandedCarouselState($candidate, $root)
+            // Items are children, so a list with no more of them than the richest holds fewer items.
+            if ( ! $candidate instanceof DOMElement || $candidate->childElementCount <= count($items) || ! $this->sourceElementClassifier->isCarouselList($candidate) || $this->sourceElementClassifier->isExpandedCarouselState($candidate, $root)
                 || $this->isNumberedSlidePager($candidate)
             ) {
                 continue;

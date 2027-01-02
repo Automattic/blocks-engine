@@ -12,6 +12,7 @@ use function array_key_exists;
 use function chr;
 use function count;
 use function is_array;
+use function is_int;
 use function is_string;
 use function ord;
 use function strlen;
@@ -313,8 +314,8 @@ final class CssSelectorMatchCache
     /** The parent whose lineage answers for required ancestors, or null when it cannot. */
     private ?DOMElement $readParent = null;
 
-    /** @var array<string, bool>|null What is known to be offered by the parent's lineage; null rejects nothing. */
-    private ?array $readLineage = null;
+    /** @var \ArrayObject<string, bool>|null What is known to be offered by the parent's lineage; null rejects nothing. */
+    private ?\ArrayObject $readLineage = null;
 
     public int $subjectAttributeRejections = 0;
 
@@ -340,7 +341,7 @@ final class CssSelectorMatchCache
      * Whether an element or one of its ancestors offers a token. Siblings ask
      * about the same parent, and a form asks for a page's every selector.
      *
-     * @var WeakMap<DOMElement, array<string, bool>>|null
+     * @var WeakMap<DOMElement, \ArrayObject<string, bool>>|null
      */
     private ?WeakMap $ancestorAnswers = null;
 
@@ -388,9 +389,9 @@ final class CssSelectorMatchCache
             $this->ancestorAnswerCount = count($asked);
         }
         foreach ( $asked as $node ) {
-            $answers = $this->ancestorAnswers[$node] ?? array();
-            $answers[$token] = $offers;
-            $this->ancestorAnswers[$node] = $answers;
+            // Held by an object, so an answer is added without copying the others.
+            $this->ancestorAnswers[$node] ??= new \ArrayObject();
+            $this->ancestorAnswers[$node][$token] = $offers;
         }
         return $offers;
     }
@@ -408,7 +409,7 @@ final class CssSelectorMatchCache
         // A detached subtree can still be attached elsewhere.
         $this->readLineage = $this->assumesState || ( null !== $this->readParent && null === $this->readElement )
             ? null
-            : ( null === $this->readParent ? array() : $this->ancestorAnswers[$this->readParent] ?? array() );
+            : ( null === $this->readParent ? null : $this->ancestorAnswers[$this->readParent] ?? null ) ?? new \ArrayObject();
     }
 
     /**
@@ -984,6 +985,11 @@ final class CssSelectorMatchCache
      */
     private function candidateOrderIsSignatureExact(array $candidates): bool
     {
+        $first = array_key_first($candidates);
+        // Keyed by their order alone, no two entries share a position.
+        if ( null === $first || ( is_int($first) && ! isset($candidates[$first]['sequence']) ) ) {
+            return true;
+        }
         $previous = null;
         foreach ( $candidates as $candidate ) {
             if (
@@ -1211,6 +1217,10 @@ final class CssSelectorMatchCache
     /** Element identity within this cache revision, shared by per-element style memos. */
     public function elementKey(DOMElement $element): string
     {
+        if ( $element === $this->readElement ) {
+            ++$this->connectedElementKeyHits;
+            return $this->readKey;
+        }
         $bound = $this->boundIds[spl_object_id($element)] ?? null;
         if ( null !== $bound && $this->boundElements[$bound] === $element ) {
             ++$this->connectedElementKeyHits;

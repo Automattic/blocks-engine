@@ -10,6 +10,16 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGr
 use InvalidArgumentException;
 use JsonException;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_bool;
+use function is_int;
+use function is_object;
+use function is_string;
+use function strlen;
+
 /** Validates caller-declared, destination-independent runtime requirements. */
 final class RuntimeDeclarations
 {

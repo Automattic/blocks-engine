@@ -16,6 +16,13 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use DOMElement;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /**
  * Compiles author selectors to per-element engine classes from the capture's
  * rule match table ({@see BoxTree::ruleMatches()}, blocks-engine#8159).

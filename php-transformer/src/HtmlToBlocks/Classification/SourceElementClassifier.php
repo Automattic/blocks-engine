@@ -17,6 +17,12 @@ use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use DOMElement;
 use DOMText;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /**
  * The engine's structural source-element vocabulary.
  *
@@ -180,6 +186,7 @@ final class SourceElementClassifier
                 $definitionSvgs[$id] = $svg;
             }
         }
+        // Without a definition in the subtree no reference can lead to one.
         if ( array() === $definitions ) {
             return false;
         }
@@ -190,7 +197,10 @@ final class SourceElementClassifier
             }
             $references = array();
             foreach ( array('clip-path', 'filter', 'fill', 'mask', 'marker', 'marker-end', 'marker-mid', 'marker-start', 'stroke', 'style') as $attributeName ) {
-                $references = array_merge($references, $this->localSvgFragmentReferences(SourceDom::attr($candidate, $attributeName)));
+                $value = SourceDom::attr($candidate, $attributeName);
+                if ( '' !== $value ) {
+                    $references = array_merge($references, $this->localSvgFragmentReferences($value));
+                }
             }
             foreach ( array_unique($references) as $id ) {
                 if ( isset($definitions[$id]) && $this->lowestCommonElementAncestor($definitions[$id], $candidate) === $element ) {

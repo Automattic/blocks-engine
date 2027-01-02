@@ -4252,19 +4252,26 @@ final class NavigationPatternContext
     {
         $properties = 'font' === $property ? array('font', 'font-family', 'font-size', 'font-weight', 'font-style') : array($property);
         if (str_starts_with($property, 'font-')) $properties[] = 'font';
+        $requested = array_flip($properties);
+        $judged = new \SplObjectStorage();
         foreach ($anchors as $anchor) {
             for ($node = $anchor->parentNode; $node instanceof DOMElement && !$node->isSameNode($navigation); $node = $node->parentNode) {
                 // This runs while the menu is still being recognised, before its
                 // subjects are published, so the boxes this conversion retains
                 // are its pending subjects; published ones alone would depend on
                 // an earlier document having converted the same DOM path.
+                // The anchors of a menu share their boxes: each is judged once.
+                if (isset($judged[$node])) continue;
+                $judged[$node] = true;
                 $path = $node->getNodePath() ?? '';
                 if (!isset($this->pendingNavigationSubjects[$path]) && '' === $this->session->authorSelectorProjectionState()->navigationSubject($path)) continue;
                 foreach (SourceDeclarations::parse($node->getAttribute('style')) as $name => $value) {
                     if (in_array($name, $properties, true) && !in_array(strtolower(trim($value)), array('inherit', 'unset', 'revert', 'revert-layer'), true)) return true;
                 }
                 foreach ($this->session->authorStyleAnalysis()->subjectRuleCandidates($node) as $rule) {
-                    $owned = array_filter(array_intersect_key($rule['declarations'], array_flip($properties)), static fn(string $value): bool => !in_array(strtolower(CssValueInspector::withoutImportant($value)), array('inherit', 'unset', 'revert', 'revert-layer'), true));
+                    $declared = array_intersect_key($requested, $rule['declarations']);
+                    if (array() === $declared) continue;
+                    $owned = array_filter(array_intersect_key($rule['declarations'], $declared), static fn(string $value): bool => !in_array(strtolower(CssValueInspector::withoutImportant($value)), array('inherit', 'unset', 'revert', 'revert-layer'), true));
                     if (array() === $owned) continue;
                     foreach ($rule['selectors'] as $selector) {
                         $text = (string) ($selector['selector'] ?? '');

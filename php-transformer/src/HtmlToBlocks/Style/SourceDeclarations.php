@@ -13,6 +13,11 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+
 /**
  * Source declaration lists read as property maps: parsed with the engine's
  * URL and expression sanitization, optionally expanded to physical box sides
