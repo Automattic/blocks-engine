@@ -929,6 +929,17 @@ final class NavigationPatternContext
         return $marker;
     }
 
+    /** Artwork for the Core toggle that replaces a captured button's trailing indicator. */
+    public function submenuButtonArtwork(DOMElement $button): string
+    {
+        $svg = $this->trailingAnchorGlyphs($button)[0] ?? null;
+        if (!$svg instanceof DOMElement || trim($button->textContent) === ''
+            || !$svg->hasAttribute('aria-hidden') || 'true' !== $svg->getAttribute('aria-hidden')
+            || !SvgMaterializer::isPassiveSvgMarkup($svg)
+            || $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($svg)) return '';
+        return SourceDom::outerHtml($svg);
+    }
+
     /** Carry the colour of a wordless toggle link, whose glyph is a font character or a border, onto core's icon. */
     public function submenuToggleLinkColorMarker(DOMElement $item, DOMElement $toggle): string
     {

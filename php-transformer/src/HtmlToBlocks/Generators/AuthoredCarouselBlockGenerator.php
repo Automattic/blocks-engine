@@ -111,7 +111,7 @@ final class AuthoredCarouselBlockGenerator
     }
 
     /** @return array<string, mixed> */
-    public function definition(string $namespace): array
+    public function definition(string $namespace, bool $capturedFrames = false): array
     {
         $blockName = $namespace . '/' . self::LOCAL_NAME;
         $attributes = array(
@@ -267,6 +267,7 @@ const syncDots = ( root, context ) => {
         const item = control.parentElement?.matches( '.blocks-engine-authored-carousel__dots > li' ) ? control.parentElement : control;
         item.hidden = index > maximumIndex( context );
         ( item === control ? [ item ] : [ item, control ] ).forEach( ( node ) => ( node.dataset.carouselActiveClasses || '' ).split( /\s+/ ).filter( Boolean ).forEach( ( name ) => node.classList.toggle( name, active ) ) );
+        // __SYNC_PRESSED__
         control.classList.toggle( 'blocks-engine-authored-carousel__dot--active', active );
         control.setAttribute( 'aria-current', active ? 'true' : 'false' );
     } );
@@ -665,6 +666,23 @@ JS;
             . '.blocks-engine-authored-carousel--thumbnails-top>.blocks-engine-authored-carousel__source-stage{grid-row:2}'
             . '.blocks-engine-authored-carousel--thumbnails-top>.blocks-engine-authored-carousel__thumbnails{grid-row:1;grid-auto-flow:column;grid-auto-columns:var(--blocks-engine-carousel-thumbnail-size);overflow-x:auto;overscroll-behavior:contain}';
 
+        if ($capturedFrames) {
+            $view = str_replace('// __SYNC_PRESSED__', "if ( control.hasAttribute( 'aria-pressed' ) ) control.setAttribute( 'aria-pressed', String( active ) );", $view);
+            $track = '.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track';
+            $active = $track . '>:first-child,' . $track . '>.blocks-engine-authored-carousel__slide--active';
+            $style = str_replace($active . '{position:relative!important;inset:auto!important;height:inherit!important;', $active . '{position:relative!important;inset:auto!important;', $style);
+            $outsideFrameSized = ':not(:where([data-carousel-frame-sized] *))';
+            $style .= str_replace(',', $outsideFrameSized . ',', $active) . $outsideFrameSized . '{height:inherit!important}'
+                . ':where([data-carousel-source-dots]){z-index:3}';
+            // Source dots and grouped arrows are native controls: do not apply the generic button chrome.
+            $style = str_replace(
+                array('.blocks-engine-authored-carousel__dot{width:', '.blocks-engine-authored-carousel__dot--active{', '.blocks-engine-authored-carousel__dots{position:', '.blocks-engine-authored-carousel__dots--source{', '.blocks-engine-authored-carousel__dots--source) .blocks-engine-authored-carousel__dot{', '__previous,.blocks-engine-authored-carousel--source-control-topology', '__next{position:static;'),
+                array('.blocks-engine-authored-carousel__dot:not(:where([data-carousel-source-dot])){width:', '.blocks-engine-authored-carousel__dot--active:not(:where([data-carousel-source-dot])){', '.blocks-engine-authored-carousel__dots:not(:where([data-carousel-source-dots])){position:', '.blocks-engine-authored-carousel__dots--source:not(:where([data-carousel-source-dots])){', '.blocks-engine-authored-carousel__dots--source:not([data-carousel-source-dots])) .blocks-engine-authored-carousel__dot{', '__previous:not(:where(.blocks-engine-authored-carousel__control--captured)),.blocks-engine-authored-carousel--source-control-topology', '__next:not(:where(.blocks-engine-authored-carousel__control--captured)){position:static;'),
+                $style
+            );
+        } else {
+            $view = str_replace("        // __SYNC_PRESSED__\n", '', $view);
+        }
         return array(
             'name' => self::LOCAL_NAME,
             'runtime_class_names' => self::savedClassNames(),
@@ -1067,9 +1085,18 @@ JS;
         $pagingOffsets = $this->withoutSharedPagingOffset($items, $styleResolver);
         $trackShareWidths = $this->withoutTrackShareWidths($items, $styleResolver);
         $stacked = $this->slidesShareOnePlace($items, $styleResolver);
+        $captureFrames = array();
         try {
             foreach ( $items as $sourceItem ) {
                 [$item, $temporary] = $this->carouselItemInRoot($sourceItem, $element, $localList);
+                // The capture's visibility sheet must not take display away
+                // from the rebuilt slide. The block runtime controls visibility.
+                $captureFrame = $capturedGallery && $item->hasAttribute(CaptureEvidence::GALLERY_FRAME)
+                    ? $item->getAttribute(CaptureEvidence::GALLERY_FRAME) : null;
+                if (null !== $captureFrame) {
+                    $captureFrames[] = array($item, $captureFrame);
+                    $item->removeAttribute(CaptureEvidence::GALLERY_FRAME);
+                }
                 // Only simple image slides can use caption conversion. Rich slides
                 // retain their media, links and authored text through child conversion.
                 $image = $this->sourceElementClassifier->isSingleMediaSlide($item, 'img') && ! $this->ownsAuthoredSlideBox($item, $styleResolver) ? $item->getElementsByTagName('img')->item(0) : null;
@@ -1129,6 +1156,7 @@ JS;
                 }
             }
         } finally {
+            foreach ($captureFrames as [$frame, $index]) $frame->setAttribute(CaptureEvidence::GALLERY_FRAME, $index);
             $this->restoreInlineStyles($trackShareWidths);
             $this->restoreInlineStyles($pagingOffsets);
         }
@@ -1188,7 +1216,11 @@ JS;
         );
         $sourceScope = $styleResolver->sourceCustomPropertyScope($element, $presentationTargets, $items);
         if ($list->hasAttribute(CaptureEvidence::DIALOG_TRIGGER) && '' !== $list->getAttribute('id')) $sourceScope['attributes']['id'] = $list->getAttribute('id');
-        $controlsTopology = $this->sourceControlTopology($element, $styleResolver);
+        $capturedFrames = $capturedGallery && 'slideshow' === $presentation;
+        if ($capturedFrames && !$positionedStage && 0 === $viewportHeight) {
+            $sourceScope['attributes']['data-carousel-frame-sized'] = 'true';
+        }
+        $controlsTopology = $this->sourceControlTopology($element, $styleResolver, $capturedFrames);
         $controlClasses = array('previous' => '', 'next' => '');
         $overlayControls = 'track' === $presentation && '' === $controlsTopology;
         foreach ( $controlClasses as $direction => $_ ) {
@@ -1224,7 +1256,7 @@ JS;
         $thumbnailGeometry = array() === $thumbnails ? array() : $this->thumbnailGeometry($pagerItems, $thumbnailPosition, $geometryList, $styleResolver);
 
         $status = $this->slideStatus($list);
-        $registry->register(self::class, $this->definition($registry->namespace()));
+        $registry->register(self::class, $this->definition($registry->namespace(), $capturedFrames), $capturedFrames);
         if ( array() !== $thumbnails ) {
             $thumbnailGeometry = $this->thumbnailVisibility($thumbnailGeometry, $pagerItems, $element, $styleResolver, $session);
         }
@@ -1276,7 +1308,7 @@ JS;
             // A counter beside the slides is painted only where the source paints one.
             'showStatus' => $status instanceof DOMElement || ($capturedGallery && $this->paintsStatus($element, $list, $styleResolver)),
             'showDots' => $showDots && array() === $thumbnails,
-            'sourceDotsMarkup' => $showDots && array() === $thumbnails ? ($this->sourceDotsMarkup($element, $styleResolver) ?: $this->sourceBulletsMarkup($bullets, $styleResolver)) : '',
+            'sourceDotsMarkup' => $showDots && array() === $thumbnails ? ($this->sourceDotsMarkup($element, $styleResolver) ?: $this->sourceBulletsMarkup($bullets, $styleResolver, $capturedFrames ? $initialSlide : null)) : '',
             'fullBleed' => 'slideshow' === $presentation && $fullBleed,
             'thumbnails' => $thumbnails,
             'thumbnailPosition' => $thumbnailPosition,
@@ -2245,7 +2277,7 @@ JS;
         return $controls;
     }
 
-    private function sourceControlTopology(DOMElement $root, StyleResolver $styleResolver): string
+    private function sourceControlTopology(DOMElement $root, StyleResolver $styleResolver, bool $capturedFrames): string
     {
         $previous = array();
         $next = array();
@@ -2296,7 +2328,7 @@ JS;
         usort($groups, static fn (array $left, array $right): int => ($order[spl_object_id($left['root'])] ?? 0) <=> ($order[spl_object_id($right['root'])] ?? 0));
         $markup = '';
         foreach ($groups as $group) {
-            $markup .= $this->serializeControlTopologyNode($group['root'], $group['controls'], $styleResolver);
+            $markup .= $this->serializeControlTopologyNode($group['root'], $group['controls'], $styleResolver, $capturedFrames);
         }
         return $markup;
     }
@@ -2353,17 +2385,21 @@ JS;
     }
 
     /** @param array<int, array{element: DOMElement, next: bool}> $controls */
-    private function serializeControlTopologyNode(DOMElement $element, array $controls, StyleResolver $styleResolver): string
+    private function serializeControlTopologyNode(DOMElement $element, array $controls, StyleResolver $styleResolver, bool $capturedFrames): string
     {
         $key = spl_object_id($element);
         if (isset($controls[$key])) {
             $control = $controls[$key]['element'];
             $class = $this->sourceClassTokens(SourceDom::attr($control, 'class'), $control, $styleResolver);
-            if ( $this->sourcePaintsControlArtwork($control, $styleResolver) ) {
-                $class[] = self::SOURCE_PAINTED_CONTROL_CLASS;
-            }
+            $visual = $this->sourceControlVisual($control, $styleResolver);
+            $authoredButton = $capturedFrames && 'button' === strtolower($control->tagName)
+                && ('' !== $visual || $this->sourcePaintsControlArtwork($control, $styleResolver));
+            if ($authoredButton) $class[] = 'blocks-engine-authored-carousel__control--captured';
+            if ($authoredButton || $this->sourcePaintsControlArtwork($control, $styleResolver)) $class[] = self::SOURCE_PAINTED_CONTROL_CLASS;
             $direction = $controls[$key]['next'];
-            return $this->navigationButtonMarkup($direction, implode(' ', $class), $this->sourceControlVisual($control, $styleResolver), $this->resolvedControlPresentation($control, $styleResolver), $control);
+            $presentation = $authoredButton ? SourceDeclarations::inline($control) : $this->resolvedControlPresentation($control, $styleResolver);
+            $markup = $this->navigationButtonMarkup($direction, implode(' ', $class), $visual, $presentation, $control);
+            return $authoredButton ? substr_replace($markup, ' data-carousel-source-control="true"', strlen('<button'), 0) : $markup;
         }
         $tag = strtolower($element->tagName);
         if (!in_array($tag, array('div', 'span', 'nav', 'ul', 'ol', 'li', 'section'), true)) {
@@ -2393,7 +2429,7 @@ JS;
         $contents = '';
         foreach ($element->childNodes as $child) {
             if ($child instanceof DOMElement) {
-                $contents .= $this->serializeControlTopologyNode($child, $controls, $styleResolver);
+                $contents .= $this->serializeControlTopologyNode($child, $controls, $styleResolver, $capturedFrames);
             }
         }
         return '<' . $tag . $attributes . '>' . $contents . '</' . $tag . '>';
@@ -2787,7 +2823,7 @@ JS;
      *
      * @param list<DOMElement> $bullets
      */
-    private function sourceBulletsMarkup(array $bullets, StyleResolver $styleResolver): string
+    private function sourceBulletsMarkup(array $bullets, StyleResolver $styleResolver, ?int $initialSlide): string
     {
         $container = array() === $bullets ? null : $bullets[0]->parentNode;
         if (!$container instanceof DOMElement) {
@@ -2795,14 +2831,26 @@ JS;
         }
         $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $tag = in_array(strtolower($container->tagName), array('div', 'nav', 'span', 'p'), true) ? strtolower($container->tagName) : 'div';
-        $markup = '<' . $tag . ' class="blocks-engine-authored-carousel__dots blocks-engine-authored-carousel__dots--source ' . $escape(implode(' ', $this->sourceIdentityTokens($container, $styleResolver))) . '" role="group" aria-label="Choose slide">';
+        $native = null !== $initialSlide && array() === array_filter($bullets, static fn (DOMElement $bullet): bool => 'button' !== strtolower($bullet->tagName));
+        $markup = '<' . $tag . ' class="blocks-engine-authored-carousel__dots blocks-engine-authored-carousel__dots--source ' . $escape(implode(' ', $this->sourceIdentityTokens($container, $styleResolver))) . '" role="group" aria-label="Choose slide"' . ($native ? ' data-carousel-source-dots="true"' : '') . '>';
         $activeClasses = array_map(static fn (DOMElement $bullet): array => $styleResolver->paginationActiveClasses($bullet), $bullets);
         $sourceActive = array_map(static fn (DOMElement $bullet, array $classes): bool => array() !== array_intersect(SourceDom::tokens(SourceDom::attr($bullet, 'class')), $classes), $bullets, $activeClasses);
         [$identities, $activeMarkers] = $this->paginationIdentities($bullets, $sourceActive, $styleResolver);
         foreach ($bullets as $index => $bullet) {
             $button = 'button' === strtolower($bullet->tagName);
             $classes = array_diff($identities[$index], $activeClasses[$index]);
-            $markup .= ($button ? '<button type="button"' : '<span role="button" tabindex="0"')
+            $sourceState = '';
+            if ($native) {
+                $sourceState = ' data-carousel-source-dot="true" data-carousel-source-control="true"';
+                if ($bullet->hasAttribute('aria-pressed')) $sourceState .= ' aria-pressed="' . ($index === $initialSlide ? 'true' : 'false') . '"';
+                if ($index === $initialSlide) $classes = array_unique(array_merge($classes, $activeClasses[$index], $activeMarkers));
+                foreach ($bullet->attributes as $attribute) {
+                    $name = strtolower($attribute->name);
+                    if ('id' !== $name && (!str_starts_with($name, 'data-') || preg_match('/^data-(?:wp|carousel)-/', $name))) continue;
+                    $sourceState .= ' ' . $name . '="' . $escape($attribute->value) . '"';
+                }
+            }
+            $markup .= ($button ? '<button type="button"' : '<span role="button" tabindex="0"') . $sourceState
                 . ' data-carousel-active-classes="' . $escape(implode(' ', array_unique(array_merge($activeClasses[$index], $activeMarkers)))) . '" class="' . $escape(trim('blocks-engine-authored-carousel__dot ' . implode(' ', $classes))) . '" aria-label="Show slide ' . ($index + 1) . '" data-carousel-index="' . $index . '" data-wp-on--click="actions.goTo"></' . ($button ? 'button' : 'span') . '>';
         }
         return $markup . '</' . $tag . '>';

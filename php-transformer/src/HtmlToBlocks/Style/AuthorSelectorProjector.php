@@ -4820,6 +4820,23 @@ final class AuthorSelectorProjector
         return false;
     }
 
+    /** Native gallery controls still match their source selectors, not block surrogates. */
+    public function capturedCarouselControlPrelude(string $prelude, AuthorStylesheetProjectionContext $context): string
+    {
+        if (!$context->emits('data-carousel-source-control=')) return '';
+        $arms = array();
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+            $selector = trim($selector);
+            $resting = self::restingSelector($selector);
+            $offset = CssStylesheetTransformer::pseudoElementOffset($selector) ?? strlen($selector);
+            $arm = substr($selector, 0, $offset) . ':where([data-carousel-source-control],[data-carousel-source-control] *)' . substr($selector, $offset);
+            if ($this->matchesEmittedMarkup($resting . ':where([data-carousel-source-control],[data-carousel-source-control] *)', $context)) {
+                $arms[] = $arm;
+            }
+        }
+        return implode(',', $arms);
+    }
+
     /** @param array<string, mixed> $parsed @return list<DOMElement> */
     public function matchingSourceElements(string $selector, array $parsed, AuthorStylesheetProjectionContext $context): array
     {

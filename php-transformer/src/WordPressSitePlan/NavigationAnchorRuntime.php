@@ -68,7 +68,7 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
 PHP;
     }
 
-    public static function source(bool $hasDecorations = false): string
+    public static function source(bool $hasDecorations = false, bool $hasSubmenuArtwork = false): string
     {
         $source = <<<'PHP'
 $blocks_engine_navigation_anchor = static function ( string $content, array $block ): string {
@@ -106,7 +106,7 @@ $blocks_engine_navigation_anchor = static function ( string $content, array $blo
             if ( null === $content ) return $original;
         }
     }
-__NAVIGATION_LABEL_DECORATIONS__    if ( is_string( $presentation['itemStyle'] ?? null ) && '' !== $presentation['itemStyle'] ) {
+__NAVIGATION_LABEL_DECORATIONS____NAVIGATION_SUBMENU_ARTWORK__    if ( is_string( $presentation['itemStyle'] ?? null ) && '' !== $presentation['itemStyle'] ) {
         $item = new WP_HTML_Tag_Processor( $content );
         if ( $item->next_tag( array( 'tag_name' => 'LI', 'class_name' => 'wp-block-navigation-item' ) ) ) {
             $existing = $item->get_attribute( 'style' );
@@ -140,7 +140,29 @@ add_filter( 'render_block_core/navigation-submenu', $blocks_engine_navigation_an
 unset( $blocks_engine_navigation_anchor );
 PHP;
 
-        return str_replace('__NAVIGATION_LABEL_DECORATIONS__', $hasDecorations ? self::decorationSource() . "\n" : '', $source);
+        return strtr($source, array(
+            '__NAVIGATION_LABEL_DECORATIONS__' => $hasDecorations ? self::decorationSource() . "\n" : '',
+            '__NAVIGATION_SUBMENU_ARTWORK__' => $hasSubmenuArtwork ? self::submenuArtworkSource() . "\n" : '',
+        ));
+    }
+
+    private static function submenuArtworkSource(): string
+    {
+        return <<<'PHP'
+    if ( 'core/navigation-submenu' === ( $block['blockName'] ?? null ) && is_string( $presentation['submenuIcon'] ?? null ) ) {
+        $attributes = array_fill_keys( array( 'width', 'height', 'viewbox', 'fill', 'fill-rule', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'points', 'transform', 'class', 'aria-hidden' ), true );
+        $artwork = wp_kses( $presentation['submenuIcon'], array_fill_keys( array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon' ), $attributes ) );
+        // Replace only this parent's icon, not the first nested submenu's.
+        $end = strpos( $content, '<ul' );
+        $head = false === $end ? $content : substr( $content, 0, $end );
+        if ( str_starts_with( $artwork, '<svg' ) ) {
+            // Core renders a sibling span for a URL-less parent, or a
+            // separate toggle button for a linked parent.
+            $head = preg_replace_callback( '/(<(?:span|button)\b[^>]*\bclass="[^"]*\bwp-block-navigation__submenu-icon\b[^"]*"[^>]*>)\s*<svg\b[^>]*>.*?<\/svg>/s', static fn ( array $match ): string => $match[1] . $artwork, $head, 1 ) ?? $head;
+            $content = $head . ( false === $end ? '' : substr( $content, $end ) );
+        }
+    }
+PHP;
     }
 
     private static function decorationSource(): string
