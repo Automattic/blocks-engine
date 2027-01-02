@@ -995,6 +995,13 @@ final class ImageLowering
         if ( '' !== $width || '' !== $height ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), 'is-resized');
         }
+        $ownWidth = '' === $width ? $this->imageDimensions->attributeWidthBelowConditionalRules($image) : '';
+        if ( '' !== $ownWidth ) {
+            $geometry = $this->session->layoutGeometryState();
+            $carrier = $geometry->allocateCarrier('image-own-width' . "\n" . $ownWidth);
+            $geometry->registerRule($carrier, ':where(.' . $carrier . '>img,.' . $carrier . '>a>img){width:' . $ownWidth . '}');
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
+        }
 
         $attrs = array_filter(array_merge($attrs, array(
             'url'    => $url,

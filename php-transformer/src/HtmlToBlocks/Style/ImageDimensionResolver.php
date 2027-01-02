@@ -315,6 +315,22 @@ final class ImageDimensionResolver
     }
 
     /**
+     * The width the image's own attribute gives it where no stylesheet rule
+     * sizes it, when conditional rules size it elsewhere. An attribute yields
+     * to every rule, so this width cannot be saved on the block.
+     */
+    public function attributeWidthBelowConditionalRules(DOMElement $image): string
+    {
+        $box = $this->styles->imageBox();
+        if ( isset(SourceDeclarations::inline($image)['width']) || ! $box->imageAxisVariesByViewport($image, 'width')
+            || $box->hasUnconditionalDeclaration($image, 'width') ) {
+            return '';
+        }
+
+        return HtmlDimensionAttribute::cssLength(SourceDom::attr($image, 'width'));
+    }
+
+    /**
      * The image's used size in CSS pixels on each axis that is fixed, or null
      * for an axis that is not.
      *
