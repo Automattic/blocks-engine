@@ -524,11 +524,23 @@ final class StyleResolver implements ElementPresentationResolver
         return array( 'placement' => $resolution['placement'], 'excluded' => $resolution['converted'] );
     }
 
-    /**
-     * Whether this element's block is emitted with a native `layout.type: grid`
-     * attribute, so core layout support owns its tracks, its gap and its
-     * items' placement.
-     */
+    /** Inline placement routed to the button save box that participates in layout. */
+    public function buttonItemPlacementClassName(DOMElement $element, string $targetSuffix): string
+    {
+        $properties = InlineGeometry::itemPlacementProperties();
+        $inline = SourceDeclarations::inline($element);
+        if (array() === array_intersect_key($inline, array_fill_keys($properties, true))) {
+            return '';
+        }
+
+        return $this->inlineGeometry()->className(
+            $element,
+            array_diff(array_keys($inline), $properties),
+            targetSuffix: $targetSuffix
+        );
+    }
+
+    /** Whether this element's block is emitted with a native grid layout. */
     public function emitsCoreGridLayout(DOMElement $element): bool
     {
         return $this->parentEmitsCoreGridLayout($element);

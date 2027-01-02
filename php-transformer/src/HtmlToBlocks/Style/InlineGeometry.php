@@ -130,6 +130,7 @@ final class InlineGeometry
             'grid-row',
             'grid-row-start',
             'grid-row-end',
+            'order',
             'object-fit',
             'object-position',
         ));
@@ -413,7 +414,8 @@ final class InlineGeometry
         bool $imageLeaf = false,
         bool $buttonLinkShadow = false,
         array $declarationOverrides = array(),
-        bool $preserveForcedPriority = false
+        bool $preserveForcedPriority = false,
+        string $targetSuffix = ''
     ): string {
         $declarations = $carrierOwnsInlineGeometry
             ? $this->mediaTextInlineCascadeDeclarations(SourceDom::attr($element, 'style'))
@@ -607,7 +609,7 @@ final class InlineGeometry
         $linkShadowDeclarations = array();
         $sourceImportantProperties = array();
         $forcedPropertyLookup = array_fill_keys($forcedProperties, true);
-        $inlineLayoutPropertyLookup = array_fill_keys($this->layoutCarrierProperties(), true);
+        $inlineLayoutPropertyLookup = array_fill_keys(array_merge($this->layoutCarrierProperties(), self::itemPlacementProperties()), true);
         $inlineListMarkerPropertyLookup = array_fill_keys($this->listMarkerCarrierProperties(), true);
         // Keep normal-priority carriers non-important: specificity can restore
         // inline precedence without incorrectly beating source !important rules.
@@ -653,7 +655,7 @@ final class InlineGeometry
             if ( ('iframe' === strtolower($element->tagName) && ! CssValueInspector::isImportant((string) ($declarations[$property] ?? '')))
                 || isset($inlineListMarkerPropertyLookup[$property])
                 || isset($overridePropertyLookup[$property])
-                || ( isset($inlineLayoutPropertyLookup[$property]) && ! isset($forcedPropertyLookup[$property])
+                || ( isset($inlineLayoutPropertyLookup[$property]) && ! CssValueInspector::isImportant((string) ($declarations[$property] ?? '')) && ! isset($forcedPropertyLookup[$property])
                     && ! ( 'display' === $property && 'contents' === CssValueInspector::comparable($value) ) )
             ) {
                 // Preserve source inline layout and list markers over a later
@@ -672,6 +674,7 @@ final class InlineGeometry
             }
         }
         $signature = implode(';', array_merge($normalPriorityDeclarations, $importantDeclarations, $linkShadowDeclarations));
+        $signature .= $targetSuffix;
         if ( array() !== $linkShadowDeclarations ) $signature .= "\nbutton-link-shadow";
         if ( array() !== $droppedOn ) $signature .= "\ndropped-on:" . json_encode($droppedOn, JSON_THROW_ON_ERROR);
         $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($element) . "\n" . $signature . ($imageLeaf ? "\nimage-leaf" : ''));
@@ -699,7 +702,7 @@ final class InlineGeometry
         foreach ( $this->declarationsByDroppingDevices($normalPriorityDeclarations, $droppedOn) as [$declared, $devices] ) {
             $root = ':root' . ( array() === $devices ? '' : ':where(' . $this->unselectedDevices($devices) . ')' );
             $compound = $this->normalTierCarrierCompound($element, $className, $normalPriorityOverrides);
-            $selector = $imageLeaf ? NativeImageLeafPresentation::selectors($root . ' .wp-block-image' . $compound) : $root . ' ' . $compound;
+            $selector = $imageLeaf ? NativeImageLeafPresentation::selectors($root . ' .wp-block-image' . $compound) : $root . ' ' . $compound . $targetSuffix;
             $rules[] = $selector . '{' . implode(';', $declared) . '}';
         }
         foreach ( array(
@@ -708,7 +711,7 @@ final class InlineGeometry
         ) as [$tier, $compound] ) {
             foreach ( $this->declarationsByDroppingDevices($tier, $droppedOn) as [$declared, $devices] ) {
                 $scope = $this->unselectedDeviceScope($devices);
-                $selector = $imageLeaf ? NativeImageLeafPresentation::selectors($scope . '.wp-block-image' . $compound) : $scope . $compound;
+                $selector = $imageLeaf ? NativeImageLeafPresentation::selectors($scope . '.wp-block-image' . $compound) : $scope . $compound . $targetSuffix;
                 $rules[] = $selector . '{' . implode(';', $declared) . '}';
             }
         }
@@ -936,7 +939,13 @@ final class InlineGeometry
      *
      * @return list<string>
      */
-    public function gridItemPlacementProperties(): array
+    public static function itemPlacementProperties(): array
+    {
+        return array_merge(self::gridItemPlacementProperties(), array('order'));
+    }
+
+    /** @return list<string> */
+    public static function gridItemPlacementProperties(): array
     {
         return array(
             'grid-area',

@@ -177,16 +177,17 @@ final class TypographyResolver implements TypographyPresentation
                 $baseEntry = $entry;
             }
         }
-        $conditional = array();
+        $conditionalWinners = array();
         foreach ($sequence as $entry) {
             if (array() === $entry['queries'] || (null !== $baseEntry && !CssCascade::wins($fact($entry), $fact($baseEntry)))) {
                 continue;
             }
-            $value = $this->carriedFontSizeValue($entry);
-            if ('' !== $value) {
-                $conditional[implode('{', $entry['queries'])] = $value;
+            $query = implode('{', $entry['queries']);
+            if (!isset($conditionalWinners[$query]) || CssCascade::wins($fact($entry), $fact($conditionalWinners[$query]))) {
+                $conditionalWinners[$query] = $entry;
             }
         }
+        $conditional = array_filter(array_map($this->carriedFontSizeValue(...), $conditionalWinners));
         $base = null === $baseEntry ? '' : $this->carriedFontSizeValue($baseEntry);
         $restatesImportant = null !== $baseEntry && $baseEntry['important'];
         if (('' === $base && array() === $conditional) || (array() === $conditional && !$restatesImportant && (null === $baseEntry || null === $baseEntry['layer']))) {

@@ -589,6 +589,47 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return $result;
     }
 
+    /**
+     * Keep paint that the author varies by control state in the stylesheet.
+     * A saved inline base border/color would otherwise beat the projected rule.
+     *
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    public function withoutControlStateOwnedDeclarations(DOMElement $element, array $declarations): array
+    {
+        $families = $this->controlStateFamilies($element);
+        if (array() === $families) return $declarations;
+        $inline = SourceDeclarations::inline($element);
+        return array_filter($declarations, static fn (string $property): bool => isset($inline[$property]) || !ResponsivePropertyFamily::inPlay($property, $families), ARRAY_FILTER_USE_KEY);
+    }
+
+    public function controlStateOwnsProperty(DOMElement $element, string $property): bool
+    {
+        return ResponsivePropertyFamily::inPlay($property, $this->controlStateFamilies($element));
+    }
+
+    /** @return array<string, true> */
+    private function controlStateFamilies(DOMElement $element): array
+    {
+        $author = $this->session->authorStyleAnalysis();
+        $families = array();
+        foreach ($author->subjectRuleCandidates($element, attributeValues: true) as $rule) {
+            foreach ($rule['selectors'] ?? array() as $record) {
+                $selector = (string) ($record['selector'] ?? '');
+                $parsed = $record['parsed'] ?? array();
+                $span = $parsed['pseudo_state_suffix_span'] ?? null;
+                if (null === $span || !preg_match('/:(?:disabled|enabled)\b/i', substr($selector, $span['start']))) continue;
+                if (!$author->selectorMatchCache()->matches($element, $selector, $parsed, true)['matches']) continue;
+                foreach (array_keys($rule['declarations'] ?? array()) as $property) {
+                    $families[ResponsivePropertyFamily::of($property)] = true;
+                }
+                break;
+            }
+        }
+        return $families;
+    }
+
     private const BOX_LONGHANDS = array(
         'background' => array('background-color'),
         'border-radius' => array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'),
