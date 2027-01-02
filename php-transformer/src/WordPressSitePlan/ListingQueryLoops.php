@@ -804,7 +804,7 @@ final class ListingQueryLoops
             $failure ??= 'page_dialog_control';
             return $this->replaceArchives($markup, $posts);
         }
-        $template = $this->cardTemplate($documentIndex, $cards, $fields, failure: $failure, foldedCards: $foldedCards, preserveCardImage: $deviceCopy);
+        $template = $this->cardTemplate($documentIndex, $cards, $fields, failure: $failure, foldedCards: $foldedCards, preserveCardImage: $inheritQuery, keepNativeImage: !$deviceCopy);
         if (null === $template) {
             return $this->replaceArchives($markup, $posts);
         }
@@ -1184,7 +1184,7 @@ final class ListingQueryLoops
      * @param list<array<string,mixed>> $foldedCards Cards from foldedCards(). They supply their posts' values, never a
      *        reason to decline; those that do not match the template are dropped.
      */
-    public function cardTemplate(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $documentIndex, array $cards, array &$fields, array $boundGroups = array(), ?string &$failure = null, array &$foldedCards = array(), bool $preserveCardImage = false): ?string
+    public function cardTemplate(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $documentIndex, array $cards, array &$fields, array $boundGroups = array(), ?string &$failure = null, array &$foldedCards = array(), bool $preserveCardImage = false, bool $keepNativeImage = false): ?string
     {
         $markup = $documentIndex->markup;
         $this->cardDates = self::cardDates($documentIndex, $cards);
@@ -1277,7 +1277,12 @@ final class ListingQueryLoops
             $bodySlots[$card['offset']] = $this->postBodyRanges(new BlockMarkupIndex($card['markup']), $card['post'], $card['route']);
         }
         unset($card);
-        $literalFields = $this->literalFields($evidence, $templateCards, $fields, $bodySlots, $excerptLeaves, $foldedCards, $preserveCardImage);
+        $captureImage = $preserveCardImage && 1 === count($cards)
+            ? static function (string $source, string $fallback) use (&$fields, $first, $keepNativeImage): string {
+                return self::preserveImage($source, $fallback, $fields, $first['post']['source_path'], $keepNativeImage);
+            }
+            : null;
+        $literalFields = $this->literalFields($evidence, $templateCards, $fields, $bodySlots, $excerptLeaves, $foldedCards, $captureImage);
         if (null === $literalFields) {
             $failure = 'card_structure';
             $foldedCards = array();
@@ -1315,7 +1320,9 @@ final class ListingQueryLoops
         $compact = !array_filter($cards, fn(array $card): bool => !$this->isExcerptCard($markup, $card, $sharedText ?? array()));
         $bodyOffsets = array();
         foreach ($bodySlots[$first['offset']] as $offset => $slot) $bodyOffsets[$first['offset'] + $offset] = $slot;
-        $transformed = $this->transformRange($documentIndex, new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($first['post']['canonical_block_markup']), $first, $first['post'], $first['route'], $compact ? ListingExcerptProjection::length($cards) : 0, $boundGroups, false, $sharedText ?? array(), $bodyOffsets, $failure);
+        // A thumbnail can also be proven by its link when images cannot be
+        // aligned as one optional slot. Keep the native block's layout.
+        $transformed = $this->transformRange($documentIndex, new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($first['post']['canonical_block_markup']), $first, $first['post'], $first['route'], $compact ? ListingExcerptProjection::length($cards) : 0, $boundGroups, false, $sharedText ?? array(), $bodyOffsets, $failure, $keepNativeImage ? $captureImage : null);
         if (null === $transformed || !$transformed['title'] || '' === $transformed['markup']) {
             $failure ??= 'title';
             return $this->fullArticleTemplate($documentIndex, $cards);
@@ -1348,6 +1355,18 @@ final class ListingQueryLoops
             $template .= $uniqueGaps[0];
         }
         return $this->withCardImageRatio($template, $markup, $cards);
+    }
+
+    /** @param array<string,array<string,string>> $fields */
+    private static function preserveImage(string $source, string $fallback, array &$fields, string $postPath, bool $keepNativeImage): string
+    {
+        $key = 'blocks_engine_listing_capture_' . substr(hash('sha256', $source), 0, 12);
+        $image = $keepNativeImage
+            ? ListingFieldProjection::nativeImageSelection($source, $fallback, $key)
+            : ListingFieldProjection::capturedImage($source, $fallback, $key);
+        if (null === $image) return $fallback;
+        $fields[$postPath][$key] = '1';
+        return $image;
     }
 
     /**
@@ -1441,9 +1460,10 @@ final class ListingQueryLoops
      * @param array<int,int> $excerptLeaves Each card's excerpt leaf offset by card offset.
      * @param list<array<string,mixed>> $foldedCards Reduced to one aligned card per post, each with its
      *        `leaves`: its own leaf markup by the template card's leaf offset.
+     * @param (\Closure(string, string): string)|null $captureImage Keeps the captured image rendition.
      * @return array<int,string>|null Null when rows cannot be safely aligned.
      */
-    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots, array $excerptLeaves = array(), array &$foldedCards = array(), bool $preserveCardImage = false): ?array
+    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots, array $excerptLeaves = array(), array &$foldedCards = array(), ?\Closure $captureImage = null): ?array
     {
         $rows = array();
         $trees = array();
@@ -1587,13 +1607,8 @@ final class ListingQueryLoops
             }
             if ('featured-image' === $first['name']) {
                 $bound[$first['offset']] = $first['image'];
-                if ($preserveCardImage && 1 === count($cards) && !$optional) {
-                    $key = 'blocks_engine_listing_capture_' . substr(hash('sha256', $first['markup']), 0, 12);
-                    $image = ListingFieldProjection::capturedImage($first['markup'], $first['image'], $key);
-                    if (null !== $image) {
-                        $fields[$cards[0]['post']['source_path']][$key] = '1';
-                        $bound[$first['offset']] = $image;
-                    }
+                if (null !== $captureImage && !$optional) {
+                    $bound[$first['offset']] = $captureImage($first['markup'], $first['image']);
                 }
                 $slot = 'box:' . ($first['offset'] - $cards[0]['offset']);
                 if ($optional && !array_filter($boxes, static fn(array $box): bool => !isset($box[$slot]))) {
@@ -2008,9 +2023,10 @@ final class ListingQueryLoops
      * @param array<string,mixed> $post
      * @param array<string,true> $sharedText
      * @param array<int,true> $bodyOffsets Proven body offsets in the document index.
+     * @param (\Closure(string, string): string)|null $captureImage Preserves an authored rendition beside the fallback.
      * @return array{markup:string,title:bool,content:bool}|null
      */
-    private function transformRange(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex, array $range, array $post, string $route, int $excerptLength = 0, array $boundGroups = array(), bool $linkedContainer = false, array $sharedText = array(), array $bodyOffsets = array(), ?string &$failure = null): ?array
+    private function transformRange(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex, array $range, array $post, string $route, int $excerptLength = 0, array $boundGroups = array(), bool $linkedContainer = false, array $sharedText = array(), array $bodyOffsets = array(), ?string &$failure = null, ?\Closure $captureImage = null): ?array
     {
         if (isset($bodyOffsets[$range['offset']])) return array('markup' => '<!-- wp:post-content /-->', 'title' => false, 'content' => true);
         $markup = $index->markup;
@@ -2081,7 +2097,8 @@ final class ListingQueryLoops
                 return array('markup' => $this->cardDate($slice, $post, $route), 'title' => false, 'content' => false);
             }
             if ('featured-image' === $kind) {
-                return array('markup' => PostBlocks::featuredImage($slice), 'title' => false, 'content' => false);
+                $fallback = PostBlocks::featuredImage($slice);
+                return array('markup' => null === $captureImage ? $fallback : $captureImage($slice, $fallback), 'title' => false, 'content' => false);
             }
             if ('body' === $kind && !$this->standsForPostBody($index, $range, $postIndex, $post)) $kind = 'unbound';
             if ('unbound' === $kind) {
@@ -2116,7 +2133,7 @@ final class ListingQueryLoops
         $emittedContent = false;
         $replacements = array();
         foreach ($children as $child) {
-            $transformed = $this->transformRange($index, $postIndex, $child, $post, $route, $excerptLength, $boundGroups, $linkedContainer, $sharedText, $bodyOffsets, $failure);
+            $transformed = $this->transformRange($index, $postIndex, $child, $post, $route, $excerptLength, $boundGroups, $linkedContainer, $sharedText, $bodyOffsets, $failure, $captureImage);
             if (null === $transformed) return null;
             $foundTitle = $foundTitle || $transformed['title'];
             if ($transformed['content'] && $emittedContent) {

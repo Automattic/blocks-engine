@@ -77,4 +77,59 @@ foreach (array(1, 2) as $listingPost) {
     }
 }
 
+// A single card can also contain both device renditions, rather than two
+// separate lists. Its linked mobile crop must not use the featured attachment.
+$widePhoto = '<div data-blocks-engine-capture-device-hide="mobile"><img src="https://example-bakery.test/loaf.jpg" loading="eager" width="640" height="400" alt="A whole loaf"></div>';
+$narrowPhoto = '<div data-blocks-engine-capture-device-only="mobile">' . $mobileImage . '</div>';
+$files['tag/bread/index.html'] = $document('Bread archive', '<h1>Bread</h1><article class="paired-card">' . $widePhoto . $narrowPhoto . '<h2>' . $link . '</h2></article>', $visibility);
+$paired = (new WordPressSitePlan())->fromResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files)));
+$archive = array_column($paired['templates'], 'canonical_block_markup', 'slug')['tag-bread'] ?? '';
+$pairedPost = array_column($paired['pages'], null, 'source_path')['journal/sourdough/index.html'];
+if (!preg_match('~<!-- wp:post-featured-image (\{[^\n]*?\}) /-->~s', $archive, $image)
+    || 1 !== substr_count($archive, '<!-- wp:post-featured-image ')
+    || 1 !== substr_count($archive, '<!-- wp:image ')
+    || !str_contains($archive, 'example-bakery.test/loaf.jpg')) {
+    throw new RuntimeException('An inline device crop must keep a single native featured-image box and leave the other rendition alone.');
+}
+$attrs = json_decode($image[1], true, 512, JSON_THROW_ON_ERROR);
+$selection = $attrs['metadata']['blocksEngineListingImageSelection'] ?? array();
+$key = $selection['key'] ?? null;
+if (!is_string($key) || '1' !== ($pairedPost['metadata']['post_meta'][$key] ?? null)
+    || 'https://example-bakery.test/slice.jpg' !== ($selection['src'] ?? null)
+    || !str_contains($selection['srcset'] ?? '', 'slice-large.jpg 2x')) {
+    throw new RuntimeException('The native thumbnail must carry the captured post’s responsive candidates.');
+}
+
+class WP_HTML_Tag_Processor
+{
+    private ?DOMElement $image;
+    private DOMDocument $document;
+    public function __construct(string $html)
+    {
+        $this->document = new DOMDocument();
+        @$this->document->loadHTML($html);
+        $this->image = $this->document->getElementsByTagName('img')->item(0);
+    }
+    public function next_tag(string $tag): bool { return 'IMG' === $tag && null !== $this->image; }
+    public function set_attribute(string $name, string $value): void { $this->image->setAttribute($name, $value); }
+    public function remove_attribute(string $name): void { $this->image->removeAttribute($name); }
+    public function get_updated_html(): string { return $this->document->saveHTML($this->document->getElementsByTagName('figure')->item(0)); }
+}
+$bootstrap = array_column($paired['writes'], 'payload', 'target_path')['functions.php']['data'];
+if (!preg_match("~^add_filter\\( 'render_block_core/post-featured-image', .*?^\\}, 10, 3 \\);~ms", $bootstrap, $filter)) {
+    throw new RuntimeException('The theme must install the native thumbnail render filter.');
+}
+eval($filter[0]);
+$render = $listingFilters['render_block_core/post-featured-image'];
+$listingPostMeta = array(1 => $pairedPost['metadata']['post_meta']);
+$listingPost = 2;
+$html = '<figure class="wp-block-post-featured-image"><a href="/journal/sourdough/"><img src="attachment.jpg" srcset="thumb.jpg 320w" sizes="100vw" style="object-fit:cover"></a></figure>';
+$instance = new WP_Block();
+$instance->context['postId'] = 1;
+$expected = str_replace(array('attachment.jpg', 'thumb.jpg 320w', ' sizes="100vw"'), array($selection['src'], $selection['srcset'], ''), $html);
+if ($expected !== $render($html, array('attrs' => $attrs), $instance)
+    || $html !== $render($html, array('attrs' => $attrs), new WP_Block())) {
+    throw new RuntimeException('Only the matching post may swap the image sources, without changing the native box or link.');
+}
+
 echo "single-post-archive-responsive-listing: passed\n";
