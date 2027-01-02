@@ -6,6 +6,15 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
 /** Internal byte scanner shared by CSS source-preserving primitives. */
 final class CssSyntaxScanner
 {
+    /**
+     * A whole string, comment or balanced group, read as one unit by a regular
+     * expression. What the scanner treats specially (an escape, an unquoted
+     * `url(` body, an unclosed or crossed group) does not match and is still
+     * read unit by unit.
+     */
+    public const WHOLE_GROUP = '(?:"[^"\\\\]*+"|\'[^\'\\\\]*+\'|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/'
+        . '|(?<g>(?<![uU][rR][lL])\((?<i>[^\\\\"\'/()[\]]++|"[^"\\\\]*+"|\'[^\'\\\\]*+\'|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|/(?!\*)|(?&g))*+\)|\[(?&i)*+\]))';
+
     /** @return array{quote: string, comment: bool, url: bool, parens: int, brackets: int} */
     public static function state(): array
     {
@@ -305,6 +314,9 @@ final class CssSyntaxScanner
      */
     public static function matchingClose(string $value, int $open): ?int
     {
+        if ( 1 === preg_match('~\G' . self::WHOLE_GROUP . '~', $value, $group, 0, $open) ) {
+            return $open + strlen($group[0]) - 1;
+        }
         $state = self::state();
         $length = strlen($value);
         for ( $offset = $open; $offset < $length; ) {

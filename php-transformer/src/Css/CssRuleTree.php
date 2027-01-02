@@ -84,15 +84,8 @@ final class CssRuleTree
         array_push($this->rules, $start, $boundary, $end, -1);
     }
 
-    /**
-     * Whole strings, comments and balanced groups at top level, with the inert
-     * text between them. Anything the scanner treats specially (an escape, an
-     * unquoted `url(` body, an unclosed or crossed group) does not match, so
-     * it is still read unit by unit.
-     */
-    private const OPAQUE_RUN = '~\G(?:"[^"\\\\]*+"|\'[^\'\\\\]*+\'|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|/(?!\*)'
-        . '|(?<g>(?<![uU][rR][lL])\((?<i>[^\\\\"\'/()[\]]++|"[^"\\\\]*+"|\'[^\'\\\\]*+\'|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|/(?!\*)|(?&g))*+\)|\[(?&i)*+\])'
-        . '|[^\\\\"\'/()[\]{};]++)++~';
+    /** Whole strings, comments and balanced groups at top level, with the inert text between them. */
+    private const OPAQUE_RUN = '~\G(?:' . CssSyntaxScanner::WHOLE_GROUP . '|/(?!\*)|[^\\\\"\'/()[\]{};]++)++~';
 
     public function __construct(public readonly string $source)
     {
