@@ -46,7 +46,7 @@ final class CaptureReceiptReport
             if (!is_string($path) || 'capture-receipt.json' !== basename($path)) continue;
             $content = $file['content'] ?? null;
             $bytes = is_string($content) ? strlen($content) : (int) ($file['bytes'] ?? 0);
-            $key = $path . ':' . (is_string($content) ? hash('sha256', $content) : 'missing:' . $bytes);
+            $key = $path . ':' . (is_string($content) ? hash('xxh128', $content) : 'missing:' . $bytes);
             if (array_key_exists($key, self::$cache)) return self::$cache[$key];
             $receipt = null;
             $reason = 'content_unavailable';
