@@ -35,10 +35,11 @@ final class RuntimeWrittenTokens
      * @param list<string> $scripts
      * @param iterable<DOMElement> $elements Elements whose capture replay state names the tokens the capture's runtimes write.
      */
-    public static function fromScripts(array $scripts, iterable $elements = array()): self
+    public static function fromScripts(array $scripts, iterable $elements = array(), ?string $scriptHooks = null): self
     {
         $tokens = new self();
         foreach ($scripts as $script) $tokens->read($script);
+        if (null !== $scriptHooks) $tokens->read($scriptHooks, true);
         foreach ($elements as $element) $tokens->readReplayState($element);
         return $tokens;
     }
@@ -123,24 +124,75 @@ final class RuntimeWrittenTokens
         return false;
     }
 
-    private function read(string $script): void
+    public function writesAttribute(string $name): bool
     {
+        return $this->anyAttribute || isset($this->attributes[$name]) || ('class' === $name && ($this->anyClass || array() !== $this->classes));
+    }
+
+    public function hasWrites(): bool
+    {
+        return $this->hasComputedClass() || array() !== $this->classes || array() !== $this->attributes;
+    }
+
+    public function hasComputedClass(): bool
+    {
+        return $this->anyClass || $this->anyAttribute;
+    }
+
+    public function hasComputedAttribute(): bool
+    {
+        return $this->anyAttribute;
+    }
+
+    private function read(string $script, bool $resolveLiterals = false): void
+    {
+        $bindings = array();
+        if ($resolveLiterals && preg_match_all('/\bconst\s+([\w$]+)\s*=\s*([^;\r\n]+?)(?=;|\r|\n|$)/', $script, $declarations, PREG_SET_ORDER)) {
+            foreach ($declarations as [, $variable, $value]) {
+                $bindings[$variable] = array_key_exists($variable, $bindings) ? null : self::literalValues($value, $bindings);
+            }
+        }
+        $values = static fn(string $expression): ?array => self::literalValues(trim($expression), $bindings);
         if (preg_match_all('/\b(?:classList\s*\.\s*(add|remove|toggle|replace)|(addClass|removeClass|toggleClass))\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)/', $script, $calls, PREG_SET_ORDER)) {
             foreach ($calls as $call) {
                 $arguments = array_map('trim', explode(',', $call[3]));
                 // `toggle(name, force)`: the force argument names no class.
                 if ('toggle' === $call[1] || 'toggleClass' === $call[2]) $arguments = array_slice($arguments, 0, 1);
-                $this->readClassArguments($arguments);
+                foreach ($arguments as $argument) {
+                    if (!$resolveLiterals) {
+                        $this->readClassArguments(array($argument));
+                    } else {
+                        $this->readClassValues($values($argument));
+                    }
+                }
             }
         }
-        if (preg_match('/\bclassName\s*(?:=(?!=)|\+=)|\b(?:setAttribute|attr)\s*\(\s*["\']class["\']\s*,|\bremoveAttribute\s*\(\s*["\']class["\']/', $script)) $this->anyClass = true;
+        if (!$resolveLiterals && preg_match('/\bclassName\s*(?:=(?!=)|\+=)|\b(?:setAttribute|attr)\s*\(\s*["\']class["\']\s*,|\bremoveAttribute\s*\(\s*["\']class["\']/', $script)) $this->anyClass = true;
+        if ($resolveLiterals && preg_match_all('/\.\s*className\s*\+?=(?!=)\s*([^;\r\n}]+)/', $script, $assignments)) {
+            foreach ($assignments[1] as $value) $this->readClassValues($values($value));
+        }
         if (preg_match_all('/\b(?:setAttribute|removeAttribute|toggleAttribute|removeAttr)\s*\(\s*([^,)]*)/', $script, $calls)) {
-            foreach ($calls[1] as $name) $this->readAttributeName($name);
+            foreach ($calls[1] as $name) {
+                if (!$resolveLiterals) {
+                    $this->readAttributeName($name);
+                    continue;
+                }
+                $names = $values($name);
+                if (null === $names) $this->anyAttribute = true;
+                foreach ($names ?? array() as $literal) $this->attributes[strtolower($literal)] = true;
+            }
         }
         if (preg_match_all('/\.attr\s*\(\s*([^,)]*)\s*,/', $script, $calls)) {
             foreach ($calls[1] as $name) $this->readAttributeName($name);
         }
-        if (preg_match_all('/\bdataset\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*(["\'])([^"\']+)\2\s*\]|\[)/', $script, $writes, PREG_SET_ORDER)) {
+        if ($resolveLiterals && preg_match_all('/\.\s*dataset\s*(?:\.\s*([\w$]+)|\[([^\]]+)\])\s*\+?=(?!=)/', $script, $writes, PREG_SET_ORDER)) {
+            foreach ($writes as $write) {
+                $names = '' !== $write[1] ? array($write[1]) : $values($write[2]);
+                if (null === $names) $this->anyAttribute = true;
+                foreach ($names ?? array() as $name) $this->attributes['data-' . strtolower((string) preg_replace('/[A-Z]/', '-$0', $name))] = true;
+            }
+        }
+        if (!$resolveLiterals && preg_match_all('/\bdataset\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*(["\'])([^"\']+)\2\s*\]|\[)/', $script, $writes, PREG_SET_ORDER)) {
             foreach ($writes as $write) {
                 $name = '' !== ($write[1] ?? '') ? $write[1] : ($write[3] ?? '');
                 if ('' === $name) {
@@ -154,6 +206,26 @@ final class RuntimeWrittenTokens
             foreach ($writes[1] as $name) $this->attributes[strtolower($name)] = true;
         }
         if (preg_match('/\.\s*style\s*(?:\.|\[|=(?!=))|\bcssText\b/', $script)) $this->attributes['style'] = true;
+    }
+
+    /** @param array<string,list<string>|null> $bindings @return list<string>|null */
+    private static function literalValues(string $expression, array $bindings): ?array
+    {
+        $expression = trim($expression);
+        $literal = '(?:"[^"\\\\\\\\]*"|\'[^\'\\\\\\\\]*\'|`[^`$\\\\\\\\]*`)';
+        if (preg_match('/^' . $literal . '$/D', $expression)) return array(substr($expression, 1, -1));
+        if (preg_match('/^[\w$]+$/D', $expression)) return $bindings[$expression] ?? null;
+        if (preg_match('/^[^?:]+\?\s*(' . $literal . ')\s*:\s*(' . $literal . ')$/D', $expression, $arms)) {
+            return array(substr($arms[1], 1, -1), substr($arms[2], 1, -1));
+        }
+        return null;
+    }
+
+    /** @param list<string>|null $values */
+    private function readClassValues(?array $values): void
+    {
+        if (null === $values) $this->anyClass = true;
+        foreach ($values ?? array() as $value) foreach (self::classTokens($value) as $class) $this->classes[$class] = true;
     }
 
     /** @param list<string> $arguments */

@@ -657,6 +657,11 @@ trait StagedTransport
         $this->assertUniqueComposedPaths($files);
         $sourcePaths = is_array($sharedPlan['analysis']['source_paths'] ?? null) ? $sharedPlan['analysis']['source_paths'] : array();
         $files = self::sortedBySourcePaths($files, $sourcePaths);
+        foreach ($files as &$file) {
+            $script = $sharedPlan['analysis']['style_scripts'][$file['path']] ?? null;
+            if (is_string($script)) $file['script_hooks'] = $script;
+        }
+        unset($file);
         $documents['documents'] = self::sortedBySourcePaths($documents['documents'], $sourcePaths, 'source_path');
         $documents['diagnostics'] = ArtifactDiagnostics::dedupe(array_merge(...array_map(
             static fn(array $document): array => ArrayField::array($document, 'diagnostics'),
@@ -796,6 +801,7 @@ trait StagedTransport
             'source_paths' => $sourcePaths,
             'source_css_bytes' => $sourceCssBytes,
             'site_selector_evidence' => $selectorEvidence,
+            'style_scripts' => 'shared' === $scope ? array_column($normalized['files'], 'script_hooks', 'path') : array(),
             'sidecar_selector_evidence' => UnreachableSelectorPruner::mergedCondensedEvidence($sidecarEvidence),
             'sidecar_sources' => $sidecarSources,
             'canonical_source_hash' => $normalized['source_hash'],
@@ -1388,7 +1394,9 @@ trait StagedTransport
         // reading that out of the evidence costs a worker more than a small
         // page's own conversion.
         $evidence = self::selectorEvidence($analysis);
-        if (null !== $evidence) $analysis['site_selector_facts'] = (new PreparedPageAnalysis($normalized['files']))->selectorFacts($evidence);
+        $scripts = $partition['style_scripts'];
+        if (array() !== $scripts) $analysis['style_scripts'] = $scripts;
+        if (null !== $evidence) $analysis['site_selector_facts'] = (new PreparedPageAnalysis($normalized['files']))->selectorFacts($evidence, array_values($scripts));
         return $analysis;
     }
 

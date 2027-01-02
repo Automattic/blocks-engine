@@ -218,8 +218,14 @@ final class ArtifactPageCompiler
         $analysisCache = $this->cacheHtmlAnalysis
             ? $this->htmlTransformerAnalysisCache ??= new HtmlTransformerAnalysisCache()
             : new HtmlTransformerAnalysisCache();
-        $runtimeDomSelectors = $this->runtimeSelectors->runtimeDomSelectors($html, $sourcePath, $files);
-        $runtimeProjectionSelectors = $this->runtimeSelectors->runtimeProjectionSelectors($html, $sourcePath, $files);
+        $scriptHooks = null;
+        if ('artifact-shared-shell' !== $sourceScope) foreach ($files as $file) {
+            if ($sourcePath !== ($file['path'] ?? null)) continue;
+            $scriptHooks = is_string($file['script_hooks'] ?? null) ? $file['script_hooks'] : null;
+            break;
+        }
+        $runtimeDomSelectors = $this->runtimeSelectors->runtimeDomSelectors($html, $sourcePath, $files, $scriptHooks);
+        $runtimeProjectionSelectors = $this->runtimeSelectors->runtimeProjectionSelectors($html, $sourcePath, $files, $scriptHooks);
         $runtimeProjectionScriptAssets = $this->assets->runtimeProjectionScriptAssetsForSource($html, $sourcePath, $files);
         foreach ($themePreferenceOwnership as $ownership) {
             $ownerPath = $ownership['runtime_script_path'] ?? null;
@@ -245,12 +251,6 @@ final class ArtifactPageCompiler
             ($this->beforeDocumentTransform)($sourcePath, $sourceScope);
         }
         $boxTrees = $this->sharedBoxTrees ??= new BoxTreeIndex($files, $this->sidecarReader);
-        $scriptHooks = null;
-        if ('artifact-shared-shell' !== $sourceScope) foreach ($files as $file) {
-            if ($sourcePath !== ($file['path'] ?? null)) continue;
-            $scriptHooks = $file['script_hooks'] ?? null;
-            break;
-        }
         $result = (new HtmlTransformer(analysisCache: $analysisCache))->transform($this->safeHtmlDocumentHtml($html, $sourcePath, $files), array(
             'source'                    => $sourcePath,
             'source_scope'              => $sourceScope,
@@ -277,7 +277,7 @@ final class ArtifactPageCompiler
             'runtime_dom_selectors'     => $runtimeDomSelectors,
             'runtime_behavioral_selectors' => $runtimeDomSelectors,
             'runtime_projection_selectors' => $runtimeProjectionSelectors,
-            'runtime_motion_names'      => $this->runtimeSelectors->runtimeMotionNames($html, $sourcePath, $files),
+            'runtime_motion_names'      => $this->runtimeSelectors->runtimeMotionNames($html, $sourcePath, $files, $scriptHooks),
             'runtime_custom_properties' => $this->runtimeSelectors->runtimeCustomProperties($html, $sourcePath, $files),
             'runtime_projection_script_assets' => $runtimeProjectionScriptAssets,
             'theme_preference_ownership' => $themePreferenceOwnership,

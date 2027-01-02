@@ -30,7 +30,7 @@ final class ScriptHookEvidence
     /** @var SplObjectStorage<DOMElement, true> */
     private SplObjectStorage $addressed;
 
-    public function __construct(DOMElement $body, string $script)
+    public function __construct(DOMElement $body, string $script, string $css = '')
     {
         $this->elements = new SplObjectStorage();
         $this->owners = new SplObjectStorage();
@@ -39,6 +39,7 @@ final class ScriptHookEvidence
         ['names' => $names, 'tags' => $tags, 'dataset' => $dataset] = $analyzer->hookVocabulary($script);
         $elements = array_merge(array($body), SourceDom::descendantElements($body));
         $this->addressed = self::addressedElements($elements, $analyzer->hookLookups($script));
+        $styleAttributes = self::styleAttributes($css);
         $scoped = new SplObjectStorage();
         $templates = new SplObjectStorage();
         foreach ($elements as $element) {
@@ -47,13 +48,14 @@ final class ScriptHookEvidence
             $classes = SourceDom::classNames($element);
             $target = isset($names[$id]) || $this->addressed->contains($element);
             foreach ($classes as $class) $target = $target || isset($names[$class]);
-            $attributes = array();
+            $attributes = $selected = array();
             foreach ($element->attributes as $attribute) {
                 $name = $attribute->nodeName;
+                if ($element !== $body && isset($styleAttributes[$name])) $selected[$name] = true;
                 if (str_starts_with($name, 'data-')) {
                     $property = preg_replace_callback('/-([a-z])/', static fn(array $part): string => strtoupper($part[1]), substr($name, 5));
                     $target = $target || isset($names[$name]) || isset($dataset[$property]);
-                } elseif (!str_starts_with($name, 'aria-') && !in_array($name, array('role', 'hidden', 'type', 'value', 'name'), true)) {
+                } elseif (!str_starts_with($name, 'aria-') && !in_array($name, array('role', 'hidden', 'open', 'type', 'value', 'name'), true)) {
                     continue;
                 }
                 if (count($attributes) < 48) $attributes[$name] = mb_strcut($attribute->nodeValue ?? '', 0, 512, 'UTF-8');
@@ -63,7 +65,9 @@ final class ScriptHookEvidence
             if ($inTemplate) $templates->attach($element);
             $inside = $parent instanceof DOMElement && $scoped->contains($parent);
             if ($inside || $target) $scoped->attach($element);
-            if (!$target && !($inside && isset($tags[$tag]))) continue;
+            $scriptTarget = $target || ($inside && isset($tags[$tag]));
+            if (!$scriptTarget && array() === $selected) continue;
+            if (!$scriptTarget) $attributes = array_intersect_key($attributes, $selected);
             $text = self::text($element->textContent);
             $container = RichTextInlineTags::isAllowed($tag) && $parent instanceof DOMElement ? self::textContainer($parent) : null;
             if (null !== $container) $this->inlineParents[$element] = $container;
@@ -78,6 +82,7 @@ final class ScriptHookEvidence
             };
             $this->elements[$element] = count($this->rows);
             $row = array('tag' => $tag, 'id' => mb_strcut($id, 0, 512, 'UTF-8'), 'classes' => array_slice($classes, 0, 48), 'attributes' => $attributes, 'text' => $text, 'reason' => $reason);
+            if (!$scriptTarget) $row['stylesheet_only'] = true;
             if ($this->addressed->contains($element) && !$inTemplate) {
                 if ('svg' === $tag) {
                     $row['svg'] = array();
@@ -92,6 +97,19 @@ final class ScriptHookEvidence
             $this->rows[] = $row;
             if (count($this->rows) >= self::MAX_ELEMENTS) break;
         }
+    }
+
+    /** @return array<string,true> */
+    private static function styleAttributes(string $css): array
+    {
+        $names = array();
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector) use (&$names): void {
+            // Read attribute tests even in a functional pseudo or an unmatched
+            // state. The name, not the captured value, makes a node addressable.
+            preg_match_all('/"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|\/\*.*?\*\/|\[\s*((?:data-|aria-)[\w-]+|hidden|open)(?=\s|[~|^$*=\]])/is', $selector, $matches);
+            foreach ($matches[1] as $name) if ('' !== $name) $names[strtolower($name)] = true;
+        });
+        return $names;
     }
 
     /** @param list<DOMElement> $elements @param list<array{string,string}> $lookups @return SplObjectStorage<DOMElement,true> */

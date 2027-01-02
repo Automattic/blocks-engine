@@ -48,7 +48,7 @@ final class WordPressSitePlan
      * @param StepTimer|null $timer Receives one exclusive step per site-plan stage, so callers
      *                             can always see where composition spends its time.
      */
-    public function __construct(private readonly bool $strictMissingMedia = false, private readonly ?StepTimer $timer = null)
+    public function __construct(private readonly bool $strictMissingMedia = false, private readonly ?StepTimer $timer = null, private readonly array $styleScripts = array())
     {
     }
 
@@ -109,7 +109,7 @@ final class WordPressSitePlan
      */
     public function fromCompilerInput(array $data, WordPressSitePlanInput $input, array $findings = array()): array
     {
-        return SitePlanRun::plan($data, $input, $this->strictMissingMedia, $this->timer, $findings);
+        return SitePlanRun::plan($data, $input, $this->strictMissingMedia, $this->timer, $findings, $this->styleScripts);
     }
 
     /**

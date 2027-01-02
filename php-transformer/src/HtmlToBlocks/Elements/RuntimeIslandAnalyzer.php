@@ -713,6 +713,8 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
             if ($child instanceof DOMElement && 'br' !== strtolower($child->tagName)) return false;
         }
         $scripts = array_column($this->session->runtimeBehaviorState()->runtimeProjectionScriptAssets(), 'content');
+        $hooks = $this->session->runtimeBehaviorState()->scriptHooks;
+        if (null !== $hooks) $scripts[] = $hooks;
         foreach ($element->ownerDocument?->getElementsByTagName('script') ?? array() as $script) {
             $scripts[] = $script->textContent;
         }

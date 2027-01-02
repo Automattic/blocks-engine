@@ -50,6 +50,8 @@ final class ScriptHooks
             foreach ($sourceRoots as $root) self::expand($root, $units, $refs, $candidates);
             foreach ($document['rows'] as $ordinal => $row) {
                 $anchor = $document['anchors'][$ordinal] ?? null;
+                $stylesheetOnly = !empty($row['stylesheet_only']);
+                unset($row['stylesheet_only']);
                 if (in_array($row['reason'], array('template', 'superseded_navigation_toggle'), true)) {
                     $unplaced[] = $row;
                     continue;
@@ -112,6 +114,11 @@ final class ScriptHooks
                 foreach ($candidates as $at => $candidate) {
                     if ($candidate === $candidates[$best]) ++$occurrence;
                     if ($at === $best) break;
+                }
+                if ($stylesheetOnly) {
+                    $carried = ($node['attributes'] ?? array()) + ($node['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? array());
+                    $row['attributes'] = array_diff_assoc($row['attributes'], $carried);
+                    if (array() === $row['attributes']) continue;
                 }
                 // Shared definitions get one carrier per element and folded-source slot.
                 $slot = count($classes[$unit][$nodeIndex][$source][$occurrence] ?? array());

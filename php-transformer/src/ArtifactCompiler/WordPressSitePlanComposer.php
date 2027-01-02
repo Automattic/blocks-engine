@@ -21,7 +21,7 @@ final class WordPressSitePlanComposer
     /**
      * @param array<string, int|float> $processMetrics
      */
-    public function compose(TransformerResult $envelope, array $processMetrics = array(), ?int $startedAt = null, ?callable $runtimeParity = null, ?\Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer = null): TransformerResult
+    public function compose(TransformerResult $envelope, array $processMetrics = array(), ?int $startedAt = null, ?callable $runtimeParity = null, ?\Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer = null, array $styleScripts = array()): TransformerResult
     {
         $data = $envelope->toArray();
         $sourceReports = $data['source_reports'];
@@ -61,7 +61,7 @@ final class WordPressSitePlanComposer
         if ( array() === $identityFailures && ( 'failed' !== $status || 'failed' === ($editabilityPolicy['status'] ?? null) ) ) {
             try {
                 $timer?->start('compose.from_compiler_input');
-                $wordpressSitePlan = ( new WordPressSitePlan(false, $timer) )->fromResult($envelope, $dependencyMisses);
+                $wordpressSitePlan = ( new WordPressSitePlan(false, $timer, $styleScripts) )->fromResult($envelope, $dependencyMisses);
                 $timer?->start('compose.result_composition');
                 $editabilityReport = (new EditabilityReport())->withTemplateSurfaceSelection($editabilityReport, $wordpressSitePlan['templates']);
                 $editabilityReport = (new EditabilityReport())->withDesignSystem($editabilityReport, is_array($wordpressSitePlan['theme']['design_system'] ?? null) ? $wordpressSitePlan['theme']['design_system'] : array());

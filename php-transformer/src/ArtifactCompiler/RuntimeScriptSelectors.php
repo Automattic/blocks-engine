@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuntimeWrittenTokens;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -27,7 +28,7 @@ final class RuntimeScriptSelectors
      * @param array<int, array<string, mixed>> $files
      * @return array<int, string>
      */
-    public function runtimeDomSelectors(string $html, string $sourcePath, array $files): array
+    public function runtimeDomSelectors(string $html, string $sourcePath, array $files, ?string $scriptHooks = null): array
     {
         $hasDeclaredScriptFiles = false;
         foreach ( $files as $file ) {
@@ -37,6 +38,10 @@ final class RuntimeScriptSelectors
             }
         }
         $documentScripts = $this->documentScriptContents($html, $sourcePath, $files);
+        if (null !== $scriptHooks && RuntimeWrittenTokens::fromScripts(array(), array(), $scriptHooks)->hasWrites()) {
+            $hasDeclaredScriptFiles = true;
+            $documentScripts[] = $scriptHooks;
+        }
         if ( ! $hasDeclaredScriptFiles && array() === $documentScripts ) {
             return array();
         }
@@ -83,10 +88,12 @@ final class RuntimeScriptSelectors
      * @param array<int, array<string, mixed>> $files
      * @return array<int, string>
      */
-    public function runtimeProjectionSelectors(string $html, string $sourcePath, array $files): array
+    public function runtimeProjectionSelectors(string $html, string $sourcePath, array $files, ?string $scriptHooks = null): array
     {
         $selectors = array();
-        foreach ( $this->documentScriptContents($html, $sourcePath, $files) as $script ) {
+        $scripts = $this->documentScriptContents($html, $sourcePath, $files);
+        if (null !== $scriptHooks) $scripts[] = $scriptHooks;
+        foreach ( $scripts as $script ) {
             foreach ( $this->evidence->analyze($script)['dependencies'] as $dependency ) {
                 $selector = (string) $dependency['selector'];
                 if ( str_contains($selector, '[data-') && true === $dependency['presentation_only'] ) {
@@ -107,12 +114,14 @@ final class RuntimeScriptSelectors
      * @param array<int, array<string, mixed>> $files
      * @return list<string>|null
      */
-    public function runtimeMotionNames(string $html, string $sourcePath, array $files): ?array
+    public function runtimeMotionNames(string $html, string $sourcePath, array $files, ?string $scriptHooks = null): ?array
     {
         if ( ! $this->documentScriptsAreReadable($html, $sourcePath, $files) ) return null;
 
         $names = array();
-        foreach ( $this->documentScriptContents($html, $sourcePath, $files) as $script ) {
+        $scripts = $this->documentScriptContents($html, $sourcePath, $files);
+        if (null !== $scriptHooks) $scripts[] = $scriptHooks;
+        foreach ( $scripts as $script ) {
             preg_match_all('/[a-z0-9_-]*(?:' . SourceElementClassifier::MOTION_STRUCTURE_WORDS . ')[a-z0-9_-]*/i', $script, $matches);
             foreach ( $matches[0] as $name ) $names[$name] = true;
         }
@@ -133,7 +142,7 @@ final class RuntimeScriptSelectors
         if ( ! $this->documentScriptsAreReadable($html, $sourcePath, $files) ) return null;
 
         $names = array();
-        $scripts = array_merge($this->fileIndex->allScriptContents($files), array_column(HtmlTagScanner::scan($html, 'script'), 'content'));
+        $scripts = array_merge($this->fileIndex->allScriptContents($files), array_column(HtmlTagScanner::scan($html, 'script'), 'content'), array_column($files, 'script_hooks'));
         foreach ( $scripts as $script ) {
             if ( 1 === preg_match('/["\'`]--[\w-]*(?:["\']\s*(?:\+|\.concat)|\$\{)/', $script) ) return null;
             preg_match_all('/--[\w-]+/', $script, $matches);

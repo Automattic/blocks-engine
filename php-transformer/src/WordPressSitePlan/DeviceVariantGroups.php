@@ -80,11 +80,11 @@ final class DeviceVariantGroups
      * @param Closure(string,string):string $bindPresets Binds one block's markup to the presets of a source document.
      * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,assets:array<int,array<string,mixed>>}
      */
-    public static function project(array $pages, array $parts, array $assets, mixed $runtimeBindings, array $runtimeIslandPackage, Closure $bindPresets): array
+    public static function project(array $pages, array $parts, array $assets, mixed $runtimeBindings, array $runtimeIslandPackage, Closure $bindPresets, array $styleScripts = array()): array
     {
         $holdsVariant = static fn(array $document): bool => self::mayHoldVariant((string) ($document['canonical_block_markup'] ?? ''));
         if (array() === array_filter($pages, $holdsVariant) && array() === array_filter($parts, $holdsVariant)) return array('pages' => $pages, 'parts' => $parts, 'assets' => $assets);
-        $islandScripts = array();
+        $islandScripts = $styleScripts;
         foreach ($runtimeIslandPackage['islands'] ?? array() as $island) foreach ($island['scripts'] ?? array() as $script) {
             if ('drop' !== ($island['disposition'] ?? null) && 'telemetry' !== ($script['role'] ?? null) && is_string($script['content'] ?? null)) $islandScripts[] = $script['content'];
         }

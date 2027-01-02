@@ -51,7 +51,7 @@ final class ArtifactStylesheets
     private int $authorStylesheetProjectionCount = 0;
 
     /** Every file field that fileSelectorEvidence() and selectorStylesheets() read. */
-    private const SELECTOR_EVIDENCE_INPUTS = array('path', 'kind', 'role', 'content', 'content_base64', 'metadata');
+    private const SELECTOR_EVIDENCE_INPUTS = array('path', 'kind', 'role', 'content', 'content_base64', 'metadata', 'script_hooks');
 
     /** @var array<string, array{inputs: list<mixed>, evidence?: list<string>, stylesheets?: list<string>}> Results by path, for the files of the latest call only. */
     private array $selectorEvidenceByPath = array();
@@ -259,7 +259,7 @@ final class ArtifactStylesheets
         }
         unset($file);
         $assets = array();
-        $scripts = $this->fileIndex->allScriptContents($files);
+        $scripts = array_merge($this->fileIndex->allScriptContents($files), array_column($files, 'script_hooks'));
         foreach ($files as $document) {
             if ('html' !== ($document['kind'] ?? '') || !is_string($document['content'] ?? null)) continue;
             // An included component is replayed inside each document that includes it.
@@ -806,7 +806,7 @@ final class ArtifactStylesheets
         $cacheEvidence = array($evidence, $stylesheets);
         if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
             $this->siteSelectorPrunerEvidence = $cacheEvidence;
-            $this->siteSelectorPruner = new UnreachableSelectorPruner($evidence, true, $stylesheets);
+            $this->siteSelectorPruner = self::selectorPrunerForScripts($evidence, true, $stylesheets, array_column($files, 'script_hooks'));
         }
         return $this->siteSelectorPruner;
     }
@@ -864,6 +864,7 @@ final class ArtifactStylesheets
         foreach ($files as $file) {
             if ('css' === ($file['kind'] ?? '')) continue;
             if (ArtifactNormalizer::CAPTURE_REPORT_ROLE === ($file['role'] ?? null) && !in_array($file['path'] ?? null, array('scroll-states.json', 'capture-receipt.json'), true)) continue;
+            if (is_string($file['script_hooks'] ?? null)) $collect($file['script_hooks']);
             $metadata = $file['metadata'] ?? null;
             if (is_array($metadata) && array() !== $metadata) {
                 // Resolved includes are markup inlined into the document: read
@@ -931,6 +932,7 @@ final class ArtifactStylesheets
         // source defines, read or not: it is the stylesheets' own
         // definitions, not a consumer. Counting it keeps each one alive.
         if (is_string($file['path'] ?? null) && 'css-variables.json' === basename($file['path'])) return array();
+        if (is_string($file['script_hooks'] ?? null)) $texts[] = $file['script_hooks'];
         // Metadata carries captured interaction states.
         // A sidecar's only metadata is the page that owns it.
         if (is_array($file['metadata'] ?? null) && array() !== $file['metadata'] && !BoxTree::isSidecarPath((string) ($file['path'] ?? ''))) $texts[] = (string) json_encode($file['metadata']);
@@ -963,11 +965,23 @@ final class ArtifactStylesheets
         return $texts;
     }
 
+    /** @param list<string> $texts @param list<string>|null $stylesheets @param list<string> $scripts */
+    public static function selectorPrunerForScripts(array $texts, bool $pruneTypes, ?array $stylesheets, array $scripts): UnreachableSelectorPruner
+    {
+        $computedClasses = $computedAttributes = false;
+        foreach (array_unique($scripts) as $script) {
+            $writes = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuntimeWrittenTokens::fromScripts(array(), array(), $script);
+            $computedClasses = $computedClasses || $writes->hasComputedClass();
+            $computedAttributes = $computedAttributes || $writes->hasComputedAttribute();
+        }
+        return new UnreachableSelectorPruner($texts, $pruneTypes, $stylesheets, computedClasses: $computedClasses, computedAttributes: $computedAttributes);
+    }
+
     /** Drop unreachable arms from published projections, using whole-site evidence. */
     public function withoutUnreachableSelectors(array $files): array
     {
         if (!array_filter($files, static fn(array $file): bool => 'html' === ($file['kind'] ?? ''))) return $files;
-        $pruner = new UnreachableSelectorPruner($this->selectorEvidence($files));
+        $pruner = self::selectorPrunerForScripts($this->selectorEvidence($files), false, null, array_column($files, 'script_hooks'));
         foreach ($files as &$file) {
             // Only the projected sheets the pages load; other CSS is inventory.
             if ('css' !== ($file['kind'] ?? '') || !isset($file['provenance']['projected_from_hash']) || !is_string($file['content'] ?? null)) continue;

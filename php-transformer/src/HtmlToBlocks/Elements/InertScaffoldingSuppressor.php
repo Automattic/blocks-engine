@@ -77,7 +77,8 @@ final class InertScaffoldingSuppressor implements ElementConverter
     /** A measurement copy, read through the resolved cascade. */
     public function isCascadedMeasurementCopy(DOMElement $element): bool
     {
-        return self::isMeasurementCopy($element, $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport(...));
+        return self::isMeasurementCopy($element, $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport(...))
+            && !$this->hasScriptHookOpeningState($element);
     }
 
     /**
@@ -441,6 +442,8 @@ final class InertScaffoldingSuppressor implements ElementConverter
             }
         }
 
+        if ($this->hasScriptHookOpeningState($element)) return false;
+
         // Captured runtime owners can reveal anonymous descendants as well.
         for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
             if ( $this->runtimeIslands->isRuntimeDomTarget($ancestor)
@@ -507,6 +510,12 @@ final class InertScaffoldingSuppressor implements ElementConverter
         }
 
         return true;
+    }
+
+    private function hasScriptHookOpeningState(DOMElement $element): bool
+    {
+        return ($this->session->authorStyleAnalysis()->hookWrites?->hasWrites() ?? false)
+            && null !== $this->styleResolver->authorViewport->openingState($element);
     }
 
     /** Properties that could bring a box parked off the canvas back into view. @var array<int, string> */

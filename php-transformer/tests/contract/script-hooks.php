@@ -219,3 +219,25 @@ foreach ($cases as $label => [$html, $script, $count, $attributes, $reasons]) {
         $assert(in_array(array('hook' => 'render_block_core/group', 'feature' => 'script_hooks'), $plan['theme']['bootstrap_units'], true), 'published control restores its hook class after restoring authored attributes');
     }
 }
+
+$compilePlan = static fn(array $files, array $options = array()): array => $compiler->compile(array('files' => $files), $options)->toArray()['source_reports']['wordpress_site_plan'];
+$publishedCss = static fn(array $plan): string => implode("\n", array_column(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === $asset['kind']), 'content'));
+$html = '<link rel="stylesheet" href="site.css"><header><nav><a href="/">Home</a><div class="filters"><a href="/offers/">Hidden offers</a></div></nav></header><main><p>Welcome</p></main>';
+$stateRule = '.enhanced .filters{display:flex}';
+$unrelatedRule = '.missing{color:red}';
+$files = array('index.html' => $html, 'site.css' => '.filters{display:none}' . $stateRule . $unrelatedRule);
+$script = 'const state = flag ? "enhanced" : "collapsed"; document.body.classList.add(state); /* STYLE_EVIDENCE_SENTINEL */';
+$base = $compilePlan($files);
+$hooks = $compilePlan($files, array('script_hooks' => $script));
+$scriptFiles = array_replace($files, array('index.html' => $html . '<script src="state.js"></script>', 'state.js' => $script));
+$asset = $compilePlan($scriptFiles);
+$assert(!str_contains($publishedCss($base), $stateRule) && !str_contains(implode("\n", $artifacts($base)), 'Hidden offers'), 'without hooks, unreachable state and hidden navigation content are omitted');
+$assert(str_contains($publishedCss($asset), $stateRule) && str_contains($publishedCss($hooks), $stateRule), 'literal conditional state keeps the same author rule as a script file');
+$assert(str_contains(implode("\n", $artifacts($hooks)), 'Hidden offers'), 'author CSS hidden navigation content survives when script state reveals it');
+$assert(!str_contains($publishedCss($hooks), $unrelatedRule) && !str_contains(json_encode($hooks), 'STYLE_EVIDENCE_SENTINEL'), 'literal write evidence does not retain unrelated rules or publish the script');
+$computed = $compilePlan($files, array('script_hooks' => 'document.body.classList.add(getState());'));
+$assert(str_contains($publishedCss($computed), $unrelatedRule), 'computed class writes keep undecidable rules');
+
+$attributePlan = $compilePlan(array('index.html' => '<style>[data-di]{transition:opacity .2s}.on [data-di][aria-hidden]{opacity:1}</style><main><h2 data-di="one">First heading</h2><p data-di="two" aria-hidden="true">A paragraph.</p></main>'), array('script_hooks' => 'document.body.classList.add("on");'));
+$attributeHooks = $attributePlan['script_hooks']['index.html']['hooks'];
+$assert(array(array('aria-hidden' => 'true')) === array_column($attributeHooks, 'attributes'), 'stylesheet-only rows cover lost attributes even in unmatched states, not already-carried data attributes');

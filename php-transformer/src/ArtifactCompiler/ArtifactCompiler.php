@@ -231,7 +231,7 @@ final class ArtifactCompiler
         $timer ??= new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('compose.artifact_assembly');
         $startedAt = hrtime(true);
         $inline = !empty($reduction['inline_compilation']);
-        [$envelope, $runtimeParity] = $this->assembleArtifact($artifact, $reduction, $timer, $startedAt);
+        [$envelope, $runtimeParity, $styleScripts] = $this->assembleArtifact($artifact, $reduction, $timer, $startedAt);
         // Assembly owns projected source documents, selector evidence and other
         // scratch data. None of those locals belong on top of site-plan composition.
         return $timer->result((new WordPressSitePlanComposer())->compose(
@@ -245,11 +245,12 @@ final class ArtifactCompiler
             ),
             $startedAt,
             $runtimeParity,
-            $timer
+            $timer,
+            $styleScripts
         ));
     }
 
-    /** @return array{TransformerResult, \Closure(): array} */
+    /** @return array{TransformerResult, \Closure(): array, list<string>} */
     private function assembleArtifact(array $artifact, array $reduction, \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer, int $startedAt): array
     {
         $timer->start('compose.artifact_assembly');
@@ -558,7 +559,8 @@ final class ArtifactCompiler
                 provenance: $provenance,
                 metrics: $metrics
             ),
-            $this->runtimeParity($normalized['files'], $html, $serializedBlocks, $entryPath, $entryBlocks['runtime_islands'], $referenceReports['asset_references'], $entryBlocks['interaction_candidates'], $entryBlocks['superseded_selectors'], $allGeneratedBlocks)
+            $this->runtimeParity($normalized['files'], $html, $serializedBlocks, $entryPath, $entryBlocks['runtime_islands'], $referenceReports['asset_references'], $entryBlocks['interaction_candidates'], $entryBlocks['superseded_selectors'], $allGeneratedBlocks),
+            array_values(array_unique(array_column($authoredFiles, 'script_hooks')))
         );
     }
 

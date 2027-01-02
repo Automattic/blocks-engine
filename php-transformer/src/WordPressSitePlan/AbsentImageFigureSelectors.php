@@ -58,9 +58,8 @@ final class AbsentImageFigureSelectors
      * @param array<mixed> $records Runtime declarations and entity records.
      * @return list<array<string,mixed>>
      */
-    public static function prune(array $assets, string $markup, array $records): array
+    public static function prune(array $assets, string $markup, array $records, array $scripts = array()): array
     {
-        $scripts = array();
         foreach ($assets as $asset) {
             if ('css' === ($asset['kind'] ?? null) || !empty($asset['binary']) || !self::isScriptLike($asset)) continue;
             // A script whose bytes are not inline could build any figure.
