@@ -11,7 +11,7 @@ const directory = mkdtempSync(join(tmpdir(), 'device-variant-properties-'));
 let browser;
 try {
     const artifact = join(directory, 'fixture.json');
-    execFileSync('php', [fileURLToPath(new URL('./device-variant-custom-properties.php', import.meta.url))], {
+    execFileSync('php', [fileURLToPath(new URL('../contract/device-variant-custom-properties.php', import.meta.url))], {
         env: { ...process.env, DEVICE_VARIANT_PROPERTIES_ARTIFACT: artifact },
     });
     const fixture = JSON.parse(readFileSync(artifact, 'utf8'));
