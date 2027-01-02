@@ -62,8 +62,17 @@ final class ThemeBootstrap
      * second rule outranks Core's rule for blocks it does not let the owner
      * edit, but not an authored `pointer-events:none`: a part whose own block
      * is the click-through layer stays click-through.
+     *
+     * A part that holds only what some devices show (a carousel slide the
+     * phone alone has) gives up its box in the editor too: where the content
+     * is hidden, the empty box would still take a place in a grid.
      */
-    public const EDITOR_SHELL_TRANSPORT_INTERACTION_CSS = ':root .block-editor-block-list__block.wp-block-template-part.blocks-engine-shell-transport{pointer-events:none}:root .blocks-engine-shell-transport>.block-editor-block-list__block{pointer-events:auto}' . EditorShellTransportRuntime::CSS;
+    public const EDITOR_SHELL_TRANSPORT_INTERACTION_CSS = ':root .block-editor-block-list__block.wp-block-template-part.blocks-engine-shell-transport{pointer-events:none}:root .blocks-engine-shell-transport>.block-editor-block-list__block{pointer-events:auto}'
+        . ':root .block-editor-block-list__block.wp-block-template-part.blocks-engine-shell-transport:where(:has(>' . self::DEVICE_VARIANT . '):not(:has(>:not(' . self::DEVICE_VARIANT . ')))){display:contents}'
+        . EditorShellTransportRuntime::CSS;
+
+    /** A block the capture shows on some devices only. A published theme gives the device classes its own prefix. */
+    private const DEVICE_VARIANT = ':is([' . CaptureEvidence::DEVICE_ONLY . '],[' . CaptureEvidence::DEVICE_HIDE . '],[class*="-device-only-"],[class*="-device-hide-"])';
 
     /** Keeps the shell transport and synthetic landmarks boxless on the frontend only. */
     public const FRONTEND_SHELL_TRANSPORT_CSS = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) :where(.blocks-engine-shell-transport){display:contents}:where(body:not(.editor-styles-wrapper):not(.wp-admin)) :where(.blocks-engine-shell-landmark){display:contents}';

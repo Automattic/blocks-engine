@@ -62,6 +62,12 @@ $assert(1 === preg_match('/' . preg_quote('.blocks-engine-shell-transport>.block
 $frontend = substr($functions, 0, (int) strpos($functions, "add_filter( 'block_editor_settings_all'"));
 $assert(!str_contains($frontend, $transport) && !str_contains($frontendCss, $transport), 'the frontend enqueue and stylesheets carry no editor transport pointer rule');
 
+// A part that holds only what some devices show gives up its box as well: a
+// hidden phone slide would otherwise leave an empty place in a desktop grid.
+preg_match('/:root \.block-editor-block-list__block\.wp-block-template-part\.[\w-]+:where\(:has\(>(:is\([^)]*\))\):not\(:has\(>:not\((:is\([^)]*\))\)\)\)\)\{display:contents\}/', $functions, $boxless);
+$assert(array() !== $boxless, 'the editor drops the box of a part with device variants alone');
+$assert(($boxless[1] ?? '') === ($boxless[2] ?? null) && str_contains($boxless[1] ?? '', '[data-blocks-engine-capture-device-only]') && str_contains($boxless[1] ?? '', '[class*="-device-hide-"]'), 'and of no other part', $boxless[1] ?? '');
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "shell transport editor pointer FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);
