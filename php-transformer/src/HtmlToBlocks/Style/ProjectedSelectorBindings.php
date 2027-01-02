@@ -38,6 +38,13 @@ final class ProjectedSelectorBindings
         );
     }
 
+    /** Record what another stylesheet's projection of the same rule recorded. */
+    public function add(self $other): void
+    {
+        array_push($this->rows, ...$other->rows);
+        $this->nativeSelectors += $other->nativeSelectors;
+    }
+
     /** @return list<array{authored: string, projected: string}> */
     public function all(): array
     {
