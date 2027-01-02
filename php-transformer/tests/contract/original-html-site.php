@@ -214,6 +214,36 @@ $looks = $sample(':root{--face:Georgia,serif}main{max-width:1080px;margin:auto;p
 $check('font-family:Georgia,serif;font-weight:300' === $looks['heading'][0]['style'], 'Headings share family and weight without copying size.');
 $check(str_contains(implode(';', array_column($looks['width'], 'style')), 'max-width:1080px'), 'The centered wrapper supplies the width.');
 $check(in_array(':hover', array_column($looks['button'], 'state'), true) && isset($looks['field']), 'A filled link carries its hover and a field its border.');
-$check(array() === $sample('h1{font-weight:300}h2{font-weight:600}'), 'Tied heading styles and plain links leave the host defaults alone.');
+$levels = $sample('h1{font-weight:300}h2{font-weight:600}');
+$check('font-weight:300' === $levels['title'][0]['style'] && 'font-weight:600' === $levels['heading'][0]['style'], 'Title weight stays distinct from other headings.');
 $check('font-family:serif;font-weight:350' === $sample('main{font-family:serif}main h1,main h2{font-weight:350}')['heading'][0]['style'], 'A heading inherits its family from a container.');
+$check('font-family:Georgia' === $sample(':root{--face:Arial}main{--face:Georgia}h1,h2{font-family:var(--face)}')['heading'][0]['style'], 'A nearer custom property wins over the root.');
+foreach (array(array('a', 'b'), array('b', 'a')) as [$first, $second]) {
+    $pair = '<button data-variant="' . $first . '">One</button><button data-variant="' . $second . '">Two</button>';
+    $css = 'button{color:white;padding:12px}[data-variant=a]{background:blue}[data-variant=b]{background:red}';
+    $read = (new OriginalHtmlSite())->compile(array('index.html' => '<html><head><style>' . $css . '</style></head><body><main>' . $pair . '</main></body></html>'), array('asset_base' => '/a/'));
+    $check(!isset($read['looks']['button']), 'Different attribute variants tie in either order.');
+}
+$two = array();
+foreach (array('index.html' => 'Georgia', 'other.html' => 'Arial') as $file => $family) {
+    $two[$file] = '<html><head><style>:root{--face:' . $family . '}h1{font-family:var(--face)}</style></head><body><main><h1>Heading</h1></main></body></html>';
+}
+$check(!isset((new OriginalHtmlSite())->compile($two, array('asset_base' => '/a/'))['looks']['title']), 'Each document has its own root properties.');
+$check(isset($sample('main{width:min(1200px,100% - 3rem);margin:auto}')['width']), 'An explicit gutter and upper limit travel together.');
+$check(!isset($sample('main{width:min(1200px,100%);margin:auto}')['width']), 'No side space leaves the host width in place.');
+$readStyles = static fn(string $css, string $body): array => (new OriginalHtmlSite())->compile(array(
+    'index.html' => '<html><head><link rel="stylesheet" href="style.css"></head><body><main>' . $body . '</main></body></html>',
+    'style.css' => $css,
+), array('asset_base' => '/a/'))['looks'];
+$check(array() === $readStyles("h1{font-family:'A\xff'}", '<h1>Title</h1>'), 'A stylesheet in another encoding leaves the page importable.');
+$check(array() === $readStyles(str_repeat('.other{color:red}', 1200) . 'h1{font-weight:300}', '<h1>Title</h1>' . str_repeat('<p>Text</p>', 1000)), 'Excessive selector work leaves the host defaults alone.');
+$cards = str_repeat('<a href="/"><h3>Item</h3><img src="a.png"></a>', 3);
+$paint = 'a,button{padding:10px 20px;background:blue;color:white}button{background:green}';
+$actions = $readStyles($paint, $cards . '<button>Go</button>');
+$check(str_contains(implode(';', array_column($actions['button'], 'style')), 'background:green'), 'A grid of linked cards does not outvote the button.');
+$check(!isset($sample('a{background:blue;color:white;padding:2px 5px}')['button']), 'Small tags are not a clear button.');
+$states = $readStyles($paint . 'a:not(:hover){color:pink}a:hover{background-image:url(pic.svg)}a:focus-visible{color:gold}@media(width <= 600px){a{color:orange}}', '<a href="/">Go</a>');
+$check(in_array(':focus-visible', array_column($states['button'], 'state'), true) && !preg_match('/orange|pink|url\(/', implode(';', array_column($states['button'], 'style'))), 'Keep supported states and leave out relative images and range conditions.');
+$plain = $readStyles('h1{font-family:"{Example}"}', '<h1>Title</h1><h2 style="font-family:&quot;A&lt;B&quot;">More</h2>');
+$check(array() === $plain, 'Leave out values that are not plain declarations.');
 echo "Original HTML site contract passed.\n";

@@ -112,14 +112,20 @@ final class OriginalHtmlSite
         }
         foreach ($inlineStyles as $name => $style) $written[$name] = (new EditorStylesheet($photoSelectors))->convert($style);
 
-        $looks = new DesignLooks();
-        foreach ($pages as $file => $html) $looks->add($file, $html, self::stylesheets($html, $file, $files, $addresses));
+        // Reading optional styles must not prevent the host from importing the pages.
+        try {
+            $reader = new DesignLooks();
+            foreach ($pages as $file => $html) $reader->add($file, $html, self::stylesheets($html, $file, $files, $addresses));
+            $looks = $reader->looks();
+        } catch (\Throwable) {
+            $looks = array();
+        }
 
         $builder->reportParts();
         $parts = array();
         foreach ($builder->parts as $area => $variants) foreach ($variants as $part) $parts[] = array('slug' => $part['slug'], 'area' => $area, 'content' => $part['markup']);
 
-        return array('schema' => self::SCHEMA, 'pages' => $compiled, 'template_parts' => $parts, 'files' => $written, 'counts' => $builder->counts, 'looks' => $looks->looks(), 'icons' => $icons, 'photo_alts' => array_map(static fn(array $found): string => (string) array_key_first($found), array_filter($alts, static fn(array $found): bool => 1 === count($found))), 'diagnostics' => array_merge($diagnostics, $builder->diagnostics));
+        return array('schema' => self::SCHEMA, 'pages' => $compiled, 'template_parts' => $parts, 'files' => $written, 'counts' => $builder->counts, 'looks' => $looks, 'icons' => $icons, 'photo_alts' => array_map(static fn(array $found): string => (string) array_key_first($found), array_filter($alts, static fn(array $found): bool => 1 === count($found))), 'diagnostics' => array_merge($diagnostics, $builder->diagnostics));
     }
 
     /**
