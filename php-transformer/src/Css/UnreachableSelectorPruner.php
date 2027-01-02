@@ -219,7 +219,21 @@ final class UnreachableSelectorPruner
         return array_map(static fn (string $css): string => $reachable[$css], array_values($stylesheets));
     }
 
+    /**
+     * Stylesheets without their unreachable arms, by text. Judging which
+     * custom properties are read needs them before the sheets themselves are
+     * pruned. The evidence never changes; a page's own sheets go with its clone.
+     *
+     * @var array<string, string>
+     */
+    private array $withoutArms = array();
+
     private function withoutUnreachableArms(string $css, bool $preserveIds): string
+    {
+        return $this->withoutArms[(int) $preserveIds . ':' . hash('xxh128', $css)] ??= $this->removeUnreachableArms($css, $preserveIds);
+    }
+
+    private function removeUnreachableArms(string $css, bool $preserveIds): string
     {
         $pruned = (new CssStylesheetTransformer())->transformStyleRules($css, function (string $prelude, string $body) use ($preserveIds): string {
             $arms = CssStylesheetTransformer::splitSelectorList($prelude);
