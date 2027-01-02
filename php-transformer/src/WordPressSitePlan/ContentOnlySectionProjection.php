@@ -6,7 +6,6 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
-use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 /**
  * Locks the structure of imported page sections so owners edit content, not wrappers.
@@ -78,9 +77,6 @@ final class ContentOnlySectionProjection
         $pair = substr(BlockAttributes::encode(array(self::ATTRIBUTE => self::VALUE)), 1, -1);
         $index = new BlockMarkupIndex($markup);
         $starts = array_fill_keys(array_column($index->topLevel(), 'offset'), true);
-        foreach (self::topLevelGroups($markup) as $group) {
-            if ($group['visual_box']) unset($starts[$group['offset']]);
-        }
         foreach ($index->tokens() as $token) {
             if (!isset($starts[$token['offset']]) || !in_array(self::name($token['name']), array('group', 'cover'), true) || $token['self_closing']) continue;
             $attributes = self::attributes($token['attributes']);
@@ -145,9 +141,7 @@ final class ContentOnlySectionProjection
             $attributes = self::attributes($group['attributes']);
             // Unreadable attributes are left alone; an existing lock is the author's.
             if (null === $attributes || array_key_exists(self::ATTRIBUTE, $attributes)) continue;
-            // Core treats a childless Group as structure under a content-only
-            // lock, even when its authored box is itself the editable content.
-            if (!$group['visual_box'] && $group['nested_groups'] >= 2 && $group['content']) $ordinals[$ordinal] = true;
+            if ($group['nested_groups'] >= 2 && $group['content']) $ordinals[$ordinal] = true;
         }
         return $ordinals;
     }
@@ -156,7 +150,7 @@ final class ContentOnlySectionProjection
      * Each top-level group's opening token and the shape of its subtree:
      * the deepest chain of descendant groups and whether it holds content.
      *
-     * @return list<array{offset:int,length:int,token:string,attributes:string,nested_groups:int,content:bool,visual_box:bool}>
+     * @return list<array{offset:int,length:int,token:string,attributes:string,nested_groups:int,content:bool}>
      */
     private static function topLevelGroups(string $markup): array
     {
@@ -171,12 +165,11 @@ final class ContentOnlySectionProjection
             }
             if (array() === $stack) {
                 if ('group' === $name && !$token['self_closing']) {
-                    $groups[] = array('offset' => $token['offset'], 'length' => 0, 'token' => $token['token'], 'attributes' => $token['attributes'], 'nested_groups' => 0, 'content' => false, 'visual_box' => false);
+                    $groups[] = array('offset' => $token['offset'], 'length' => 0, 'token' => $token['token'], 'attributes' => $token['attributes'], 'nested_groups' => 0, 'content' => false);
                 }
             } elseif (null !== $stack[0]) {
                 $section = &$groups[$stack[0]];
                 if (in_array($name, self::CONTENT_BLOCKS, true)) $section['content'] = true;
-                if (str_contains($token['attributes'], '"' . EngineMarker::LIST_VISUAL_BOX_METADATA . '":true')) $section['visual_box'] = true;
                 if ('group' === $name) {
                     // Groups between this one and the section root, plus this one.
                     $depth = 1 + count(array_filter(array_slice($stack, 1), static fn(mixed $entry): bool => 'group' === $entry));
