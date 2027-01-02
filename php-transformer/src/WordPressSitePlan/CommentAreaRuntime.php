@@ -15,6 +15,9 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
  */
 final class CommentAreaRuntime
 {
+    /** Source-backed post field: the captured composer has no default-device copy. */
+    public const DEVICE_ONLY_META = 'blocks_engine_device_only_comment_area';
+
     // With no script the native form stays usable, not a dead launch button.
     private const LAUNCHER = '.' . RenderMetadataVocabulary::COMMENT_LAUNCHER_CLASS;
     public const CSS = self::LAUNCHER . ':not([data-comment-launcher="closed"]) > :not(.wp-block-comments),'
@@ -37,7 +40,10 @@ add_action( 'wp_enqueue_scripts', static function (): void {
 } );
 $blocks_engine_comment_areas = array();
 add_filter( 'pre_render_block', static function ( $html, array $block ) use ( &$blocks_engine_comment_areas ) {
-    if ( null !== $html || 'core/comments' !== ( $block['blockName'] ?? null ) || ! isset( $block['attrs']['metadata']['__AREA__'] ) ) return $html;
+    if ( null !== $html ) return $html;
+    $metadata = $block['attrs']['metadata'] ?? array();
+    if ( ! empty( $metadata['__FALLBACK__'] ) && '1' === get_post_meta( get_the_ID(), '__DEVICE_ONLY__', true ) ) return '';
+    if ( 'core/comments' !== ( $block['blockName'] ?? null ) || ! isset( $metadata['__AREA__'] ) ) return $html;
     $post_id = (int) get_the_ID();
     if ( ! isset( $blocks_engine_comment_areas[ $post_id ] ) ) return $html;
     return '' === $blocks_engine_comment_areas[ $post_id ] ? '' : '<div class="wp-block-comments" data-blocks-engine-comment-area="' . $post_id . '"></div>';
@@ -54,7 +60,7 @@ add_filter( 'render_block_core/comments', static function ( string $html, array 
     if ( ! wp_scripts()->get_data( 'blocks-engine-comment-area', 'after' ) ) wp_add_inline_script( 'blocks-engine-comment-area', __SCRIPT__ );
     return $tag->get_updated_html();
 }, 10, 2 );
-PHP, array('__AREA__' => RenderMetadataVocabulary::COMMENT_AREA, '__SCRIPT__' => var_export(self::script(), true), '__STYLE__' => var_export(self::CSS, true)));
+PHP, array('__AREA__' => RenderMetadataVocabulary::COMMENT_AREA, '__FALLBACK__' => RenderMetadataVocabulary::COMMENT_AREA_FALLBACK, '__DEVICE_ONLY__' => self::DEVICE_ONLY_META, '__SCRIPT__' => var_export(self::script(), true), '__STYLE__' => var_export(self::CSS, true)));
     }
 
     public static function script(): string
